@@ -25,6 +25,12 @@ public class ArmaModEntry
     public bool EnabledForClient { get; set; } = true;
     public bool EnabledForHeadless { get; set; } = true;
     public bool IsOptional { get; set; }
-    public bool IsServerOnly { get; set; }   // goes in -serverMod=
+    /// <summary>
+    /// DEPRECATED (schema v13) — no longer read by the launch builders. "Server-only" is now derived from
+    /// the roles: enabled for the server with <see cref="EnabledForClient"/> unticked
+    /// (<c>ConfigGeneratorService.IsServerOnlyMod</c>). The v13 migration folded any old
+    /// <c>IsServerOnly = 1</c> row into <c>EnabledForClient = 0</c>. Kept only so existing rows still load.
+    /// </summary>
+    public bool IsServerOnly { get; set; }
     public bool IsHeadlessOnly { get; set; }
 }

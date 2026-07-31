@@ -272,7 +272,6 @@
                                 <DataGridCheckBoxColumn Header="Client" Binding="{Binding EnabledForClient}" Width="60" MinWidth="54"/>
                                 <DataGridCheckBoxColumn Header="HC" Binding="{Binding EnabledForHeadless}" Width="50" MinWidth="42"/>
                                 <DataGridCheckBoxColumn Header="Optional" Binding="{Binding IsOptional}" Width="65" MinWidth="58"/>
-                                <DataGridCheckBoxColumn Header="Srv-only" Binding="{Binding IsServerOnly}" Width="65" MinWidth="58"/>
                             </DataGrid.Columns>
                         </DataGrid>
                     </Border>

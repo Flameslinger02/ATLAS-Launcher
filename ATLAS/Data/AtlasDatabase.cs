@@ -250,6 +250,20 @@ public sealed class AtlasDatabase
                     await alter.ExecuteNonQueryAsync().ConfigureAwait(false);
                 }
 
+                // v12 -> v13: "server-only" is now derived from the roles (server enabled + client not),
+                // so the redundant IsServerOnly flag is retired. Data-only migration: fold any existing
+                // IsServerOnly=1 assignment into EnabledForClient=0 so the old intent is preserved exactly.
+                // (No column is added or dropped — IsServerOnly stays for backward compatibility, unread.)
+                if (currentVersion < 13)
+                {
+                    await using var fold = conn.CreateCommand();
+                    fold.Transaction = tx;
+                    fold.CommandText =
+                        "UPDATE ProfileMods SET EnabledForClient = 0 WHERE IsServerOnly = 1;" +
+                        "UPDATE PresetMods  SET EnabledForClient = 0 WHERE IsServerOnly = 1;";
+                    await fold.ExecuteNonQueryAsync().ConfigureAwait(false);
+                }
+
                 await using (var setVersion = conn.CreateCommand())
                 {
                     setVersion.Transaction = tx;

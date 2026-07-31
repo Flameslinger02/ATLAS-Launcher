@@ -2,6 +2,21 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.7] — 2026-07-30
+
+### Fixed
+- **Server-only mods are no longer advertised to players.** A mod with **Server** ticked and **Client**
+  unticked is now correctly launched with `-serverMod=`, so Arma never sends it to joining clients. Until
+  now the Client checkbox had no effect on the launch command, so those mods were still passed with `-mod=`
+  and the Arma 3 Launcher listed them as required — prompting players to download server-side-only content
+  before they could join. Server-only mods are also excluded from headless clients.
+
+### Changed
+- **The redundant "Srv-only" column is gone** from the profile Mods tab and the Mods hub library. Whether a
+  mod is server-only is now decided purely by the role checkboxes: **Server** ticked with **Client** unticked
+  means server-only. Any mod previously flagged with the old "Srv-only" box is migrated automatically and
+  keeps behaving exactly as before (its Client box is unticked for you).
+
 ## [0.4.6] — 2026-07-22
 
 ### Added

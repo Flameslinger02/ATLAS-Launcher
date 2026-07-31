@@ -290,7 +290,7 @@ public sealed class HeadlessClientService : IHeadlessClientService, IDisposable
         var mods = string.Join(";", ConfigGeneratorService.EnabledDlcFolders(p)
             .Concat(p.Mods
                 .OrderBy(m => m.LoadOrder)
-                .Where(m => m.EnabledForHeadless && !m.IsServerOnly)
+                .Where(m => m.EnabledForHeadless && !ConfigGeneratorService.IsServerOnlyMod(m))
                 .Select(ModFolder))
             .Where(s => s.Length > 0));
         if (mods.Length > 0) Flag($"-mod={MaybeQuote(mods)}");

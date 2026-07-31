@@ -283,13 +283,15 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         Flag("-cfg=basic.cfg");
 
         // Resolve the mod list in load order. Server-only mods go in -serverMod=, the rest in -mod=.
+        // This split is what clients see: -mod= entries are ADVERTISED to joining players (the Arma 3
+        // Launcher lists them and offers to download them), -serverMod= entries are never sent to clients.
         // Enabled creator/platform DLC folders lead the client-facing -mod= list.
         var ordered = p.Mods.OrderBy(m => m.LoadOrder).ToList();
         var regular = string.Join(";", EnabledDlcFolders(p)
-            .Concat(ordered.Where(m => m.EnabledForServer && !m.IsServerOnly).Select(ModFolder))
+            .Concat(ordered.Where(m => m.EnabledForServer && !IsServerOnlyMod(m)).Select(ModFolder))
             .Where(s => s.Length > 0));
         var serverOnly = string.Join(";", ordered
-            .Where(m => m.EnabledForServer && m.IsServerOnly)
+            .Where(m => m.EnabledForServer && IsServerOnlyMod(m))
             .Select(ModFolder).Where(s => s.Length > 0));
         if (regular.Length > 0) Flag($"-mod={MaybeQuote(regular)}");
         if (serverOnly.Length > 0) Flag($"-serverMod={MaybeQuote(serverOnly)}");
@@ -392,6 +394,16 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         if (!string.IsNullOrWhiteSpace(m.Name)) return "@" + m.Name;
         return string.Empty;
     }
+
+    /// <summary>
+    /// True when a mod runs on the server but must NOT be handed to clients — i.e. it is enabled for the
+    /// server with the Client role unticked. Server-only mods go in <c>-serverMod=</c>, which Arma never
+    /// advertises to joining players; everything in <c>-mod=</c> is advertised and the Arma 3 Launcher
+    /// prompts players to download it. The roles ARE the source of truth here — the legacy
+    /// <c>ArmaModEntry.IsServerOnly</c> column is no longer consulted (schema v13 folds it into
+    /// <c>EnabledForClient</c>).
+    /// </summary>
+    internal static bool IsServerOnlyMod(ArmaModEntry m) => m.EnabledForServer && !m.EnabledForClient;
 
     /// <summary>The Arma root folder names for the enabled creator/platform DLC, in a stable order.</summary>
     internal static IEnumerable<string> EnabledDlcFolders(ServerProfile p)
