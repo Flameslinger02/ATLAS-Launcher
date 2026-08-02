@@ -176,6 +176,14 @@
                         <TextBlock Style="{StaticResource Section}" Text="Updates"/>
                         <CheckBox Style="{StaticResource Check}" Content="Check for updates on startup"
                                   IsChecked="{Binding CheckUpdatesOnStartup}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0"
+                                    ToolTip="How often ATLAS re-checks for a new release while it's open. GitHub allows 60 checks per hour from one network, so keep this at a few minutes or more — 5 minutes uses 12 per hour. Set to 0 to only check on startup.">
+                            <TextBlock Text="Also check every" VerticalAlignment="Center"/>
+                            <TextBox Text="{Binding UpdateCheckIntervalMinutes, UpdateSourceTrigger=PropertyChanged}"
+                                     Width="56" Margin="8,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="minutes while open (0 = off)" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource Atlas.Brush.TextSecondary}"/>
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                             <Button Content="Check Now" Style="{StaticResource Atlas.Button.Primary}"
                                     Command="{Binding CheckForUpdatesNowCommand}"/>

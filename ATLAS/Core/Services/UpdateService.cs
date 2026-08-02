@@ -108,6 +108,67 @@ public sealed class UpdateService : IUpdateService
         return result;
     }
 
+    /// <summary>
+    /// Shared client for the conditional poll. Kept alive for the process (UpdateService is a DI singleton)
+    /// so the connection is reused; the full check still goes through Octokit.
+    /// </summary>
+    private readonly HttpClient _pollHttp = new() { Timeout = TimeSpan.FromSeconds(20) };
+
+    /// <summary>ETag of the last latest-release response, replayed as If-None-Match on the next poll.</summary>
+    private string? _latestReleaseEtag;
+
+    /// <inheritdoc/>
+    public async Task<bool> HasLatestReleaseChangedAsync(CancellationToken ct = default)
+    {
+        var owner = string.IsNullOrWhiteSpace(_settings.Settings.GitHubOwner)
+            ? AppConstants.GitHubOwner : _settings.Settings.GitHubOwner.Trim();
+        var repo = string.IsNullOrWhiteSpace(_settings.Settings.GitHubRepo)
+            ? AppConstants.GitHubRepo : _settings.Settings.GitHubRepo.Trim();
+        if (string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(repo)) return false;
+
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get,
+                $"https://api.github.com/repos/{owner}/{repo}/releases/latest");
+            req.Headers.UserAgent.ParseAdd(AppConstants.AppName);
+            req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            if (!string.IsNullOrEmpty(_latestReleaseEtag))
+                req.Headers.TryAddWithoutValidation("If-None-Match", _latestReleaseEtag);
+
+            using var resp = await _pollHttp.SendAsync(req, ct).ConfigureAwait(false);
+
+            // The common case: nothing published since the last poll. Cheap (no body, no Octokit call, no
+            // settings write) but NOT free — GitHub charges a 304 the same rate-limit unit as a 200.
+            if (resp.StatusCode == System.Net.HttpStatusCode.NotModified) return false;
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                // 403 here is usually the rate limit; 404 means no published release yet. Either way the
+                // watcher just skips this tick rather than surfacing anything to the user.
+                Log.Debug("Update poll for {Owner}/{Repo} returned {Status}.", owner, repo, resp.StatusCode);
+                return false;
+            }
+
+            var etag = resp.Headers.ETag?.Tag;
+            if (string.IsNullOrEmpty(etag))
+                // No ETag means every poll transfers the full body and always reports "changed", so the full
+                // check runs each tick. Still bounded by the interval setting, just less efficient.
+                Log.Debug("Update poll for {Owner}/{Repo} returned no ETag — conditional polling unavailable.",
+                    owner, repo);
+            _latestReleaseEtag = etag;
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Update poll failed for {Owner}/{Repo}.", owner, repo);
+            return false;
+        }
+    }
+
     public void OpenReleasePage(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) return;

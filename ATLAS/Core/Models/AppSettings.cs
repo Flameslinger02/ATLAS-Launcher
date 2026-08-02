@@ -32,6 +32,16 @@ public class AppSettings
 
     // ----- Updates -----
     public bool CheckUpdatesOnStartup { get; set; } = true;
+
+    /// <summary>
+    /// Minutes between background update checks while ATLAS is open (0 = startup check only).
+    /// IMPORTANT: ATLAS talks to GitHub unauthenticated, which is capped at <b>60 requests per hour per
+    /// IP</b>, and every poll costs one unit — measured: a conditional 304 is charged exactly like a 200,
+    /// so ETags save bandwidth but NOT quota. One poll a minute would therefore consume the entire hourly
+    /// budget and start getting 403s. The default 5 minutes = 12/hour, leaving ~48 for the real update
+    /// check and anything else on this IP.
+    /// </summary>
+    public int UpdateCheckIntervalMinutes { get; set; } = 5;
     public string GitHubOwner { get; set; } = AppConstants.GitHubOwner;
     public string GitHubRepo { get; set; } = AppConstants.GitHubRepo;
     public DateTime? LastUpdateCheck { get; set; }

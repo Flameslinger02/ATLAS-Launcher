@@ -2,6 +2,17 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.8] — 2026-07-30
+
+### Added
+- **ATLAS now watches for updates while it's open.** Previously a new release was only noticed at startup;
+  now ATLAS re-checks periodically and raises the same update banner the moment one is published, with no
+  restart needed. Dismissing the banner won't nag you about that version again — but a newer one will still
+  come through.
+- **Settings → Updates: "Also check every N minutes while open"** (default 5, set to 0 to check only on
+  startup). Changes take effect immediately, no restart. Keep it at a few minutes or more: GitHub allows
+  60 checks per hour from one network, so 5 minutes uses 12 of them.
+
 ## [0.4.7] — 2026-07-30
 
 ### Fixed

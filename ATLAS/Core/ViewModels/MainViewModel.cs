@@ -28,9 +28,16 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _uptimeText = "00:00:00";
     [ObservableProperty] private int _playerCount;
 
-    // ----- Update banner (non-blocking; slides in on startup if a newer release exists) -----
+    // ----- Update banner (non-blocking; slides in on startup, and whenever the background watcher sees a
+    // release published while ATLAS is open) -----
     [ObservableProperty] private bool _updateBannerVisible;
     [ObservableProperty] private string _updateBannerText = string.Empty;
+
+    /// <summary>Version currently offered by the banner — used to avoid re-showing the same one.</summary>
+    private string? _offeredUpdateVersion;
+
+    /// <summary>Version the user dismissed; suppressed until a newer one appears.</summary>
+    private string? _dismissedUpdateVersion;
 
     /// <summary>Nav items above the Profiles section (Dashboard).</summary>
     public ObservableCollection<NavItem> NavItemsTop { get; }
@@ -89,6 +96,10 @@ public partial class MainViewModel : ObservableObject
 
         if (_settings.Settings.CheckUpdatesOnStartup)
             _ = CheckForUpdatesOnStartupAsync();
+
+        // Keep watching for releases published after launch. Lives for the app lifetime (MainViewModel is a
+        // singleton), so it isn't cancelled anywhere — process exit ends it.
+        _ = WatchForUpdatesAsync(CancellationToken.None);
     }
 
     private async Task CheckForUpdatesOnStartupAsync()
@@ -96,23 +107,77 @@ public partial class MainViewModel : ObservableObject
         try
         {
             var result = await _updates.CheckForUpdateAsync().ConfigureAwait(false);
-            if (!result.UpdateAvailable) return;
-
-            void Show()
-            {
-                UpdateBannerText =
-                    $"ATLAS v{result.LatestVersion} is available (you have v{result.CurrentVersion}).";
-                UpdateBannerVisible = true;
-            }
-
-            var dispatcher = Application.Current?.Dispatcher;
-            if (dispatcher is null || dispatcher.CheckAccess()) Show();
-            else await dispatcher.InvokeAsync(Show);
+            await ShowUpdateBannerAsync(result).ConfigureAwait(false);
         }
         catch
         {
             // Startup update check is best-effort; UpdateService already logs failures.
         }
+    }
+
+    /// <summary>
+    /// Background update watcher: while ATLAS is open, notice a release published after launch and raise the
+    /// same banner the startup check uses — no restart needed. The per-tick probe is a conditional request
+    /// (304 when nothing was published), and the full Octokit check only runs when that reports a change.
+    /// Cadence is deliberately minutes, not seconds: GitHub allows 60 unauthenticated requests/hour per IP
+    /// and charges a 304 the same as a 200, so a once-a-minute poll would burn the whole hourly budget.
+    /// Ticks every minute but compares elapsed time against the setting, so an interval edit (or setting it
+    /// to 0 to disable) takes effect without a restart.
+    /// </summary>
+    private async Task WatchForUpdatesAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        var last = DateTime.UtcNow;
+        while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+        {
+            try
+            {
+                var interval = _settings.Settings.UpdateCheckIntervalMinutes;
+                if (interval <= 0) continue;                                   // disabled, live
+                if ((DateTime.UtcNow - last).TotalMinutes < interval - 0.01) continue;
+                last = DateTime.UtcNow;
+
+                if (!await _updates.HasLatestReleaseChangedAsync(ct).ConfigureAwait(false)) continue;
+
+                var result = await _updates.CheckForUpdateAsync(ct).ConfigureAwait(false);
+                await ShowUpdateBannerAsync(result).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Best effort — a failed tick must never take the app down or stop the watcher.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Raises the update banner for a completed check, on the UI thread. No-ops when there's no update, when
+    /// the banner is already showing that version, or when the user dismissed that version — so the watcher
+    /// can re-check every minute without re-nagging about an update they've already waved off. A NEWER
+    /// version than the dismissed one still gets through.
+    /// </summary>
+    private async Task ShowUpdateBannerAsync(Models.UpdateCheckResult result)
+    {
+        if (!result.UpdateAvailable) return;
+        var version = result.LatestVersion;
+        if (string.IsNullOrWhiteSpace(version)) return;
+        if (string.Equals(version, _dismissedUpdateVersion, StringComparison.OrdinalIgnoreCase)) return;
+        if (UpdateBannerVisible && string.Equals(version, _offeredUpdateVersion, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        void Show()
+        {
+            _offeredUpdateVersion = version;
+            UpdateBannerText = $"ATLAS v{version} is available (you have v{result.CurrentVersion}).";
+            UpdateBannerVisible = true;
+        }
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess()) Show();
+        else await dispatcher.InvokeAsync(Show);
     }
 
     [RelayCommand]
@@ -127,7 +192,12 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void DismissUpdate() => UpdateBannerVisible = false;
+    private void DismissUpdate()
+    {
+        // Remember what was waved off so the background watcher doesn't re-raise it a minute later.
+        _dismissedUpdateVersion = _offeredUpdateVersion;
+        UpdateBannerVisible = false;
+    }
 
     private void OnActiveProfileChanged(object? sender, Models.ServerProfile profile)
     {
