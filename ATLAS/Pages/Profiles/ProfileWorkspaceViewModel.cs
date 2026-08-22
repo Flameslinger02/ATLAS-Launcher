@@ -50,6 +50,7 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
     public int[] VerifySignaturesOptions { get; } = { 0, 1, 2 };
     public string[] FilePatchingOptions { get; } = { "No clients", "Headless clients only", "All clients" };
     public int[] BandwidthAlgOptions { get; } = { 1, 2 };
+    public string[] TimeStampConsoleOptions { get; } = { "none", "short", "full" };
     public string[] DifficultyOptions { get; } = { "Recruit", "Regular", "Veteran", "Custom" };
     public string[] OnLimitedOptions { get; } = { "Never", "Limited", "Always" };
     public string[] ThirdPersonOptions { get; } = { "Disabled", "Enabled", "Vehicles only" };

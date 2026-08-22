@@ -57,6 +57,29 @@ public class ServerProfile
     public int BandwidthAlg { get; set; } = 2;
     public int LimitFPS { get; set; }       // 0 = no limit
 
+    /// <summary>Windows CPU affinity mask for the whole process, e.g. "0xFF" (Arma 3 v2.22+). Blank = leave
+    /// to the OS. Passed through verbatim to <c>-cpuAffinity=</c>; the applied value is echoed to the RPT.</summary>
+    public string CpuAffinity { get; set; } = string.Empty;
+
+    /// <summary>Windows CPU affinity mask for the main thread, e.g. "0x01" (Arma 3 v2.22+). Blank = leave to
+    /// the OS. Passed through verbatim to <c>-cpuMainThreadAffinity=</c>.</summary>
+    public string CpuMainThreadAffinity { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Extra folders to load <c>.bikey</c> files from (Arma 3 v2.22+), semicolon-separated; absolute paths
+    /// allowed. ADDS to the base game "keys" folder rather than replacing it — put <c>!keys</c> in the list
+    /// to exclude the base folder. Blank = omit <c>-keysFolder=</c> entirely (ATLAS's own key deployment
+    /// into &lt;ServerDir&gt;\Keys is unaffected either way).
+    /// </summary>
+    public string KeysFolder { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Prepends the base-game DLC folders to <c>-mod=</c>. This is Bohemia's official workaround for the
+    /// Arma 3 v2.22 known issue where the standalone server loads add-ons from the wrong installation.
+    /// Off by default — it changes the mod load order, so only enable it if you hit that problem.
+    /// </summary>
+    public bool LoadBaseDlcFolders { get; set; }
+
     // server.cfg — Basic
     public string ServerName { get; set; } = "ATLAS Server";
     public string ServerPassword { get; set; } = string.Empty;
@@ -66,6 +89,28 @@ public class ServerProfile
     public string LogFile { get; set; } = "server_console.log";
     public bool TimeStampFormat { get; set; }
     public bool DrawingInMap { get; set; } = true;
+
+    /// <summary>Timestamp format for the server CONSOLE (Arma 3 v2.22+): "none", "short" or "full".
+    /// Separate from <see cref="TimeStampFormat"/>, which governs the log file.</summary>
+    public string TimeStampFormatConsole { get; set; } = "none";
+
+    // server.cfg — class AdvancedOptions. Long-standing options (2.02-2.08) ATLAS never emitted.
+    /// <summary>False skips logging "Server: Object not found" messages. Engine default is on.</summary>
+    public bool LogObjectNotFound { get; set; } = true;
+
+    /// <summary>True skips parsing description.ext / mission.sqm — the mission list loads much faster with
+    /// many missions, but entries show the pbo filename instead of the configured missionName and
+    /// OverviewText stops working.</summary>
+    public bool SkipDescriptionParsing { get; set; }
+
+    /// <summary>True loads the mission no matter how many load errors occur. False (default) aborts loading
+    /// and returns to mission selection.</summary>
+    public bool IgnoreMissionLoadErrors { get; set; }
+
+    /// <summary>Guaranteed-message-queue threshold in bytes (e.g. 1000000 = 1 MB). When #monitor is running
+    /// and a player's queue exceeds this, their message types and sizes are dumped to a logfile in the RPT
+    /// directory. 0 disables the feature.</summary>
+    public int QueueSizeLogG { get; set; }
 
     // server.cfg — Network
     public int MaxPing { get; set; } = 300;

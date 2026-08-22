@@ -26,8 +26,9 @@ public partial class ConsoleViewModel : BaseViewModel, IDisposable
 
     [ObservableProperty] private string _statusMessage = string.Empty;
 
-    /// <summary>Selected tab on the Console page: 0 = ATLAS Log, 1 = Server RPT, 2 = Updates. Two-way bound to the
-    /// page's TabControl so the startup update banner can land the user straight on Updates (see <see cref="ShowUpdatesTab"/>).</summary>
+    /// <summary>Selected tab on the Console page: 0 = ATLAS Console (log + update controls), 1 = Server RPT.
+    /// Two-way bound to the page's TabControl so the update banner can land the user on the updater
+    /// (see <see cref="ShowUpdatesTab"/>).</summary>
     [ObservableProperty] private int _selectedTabIndex;
 
     public ObservableCollection<string> ServerRpt { get; } = new();
@@ -50,11 +51,15 @@ public partial class ConsoleViewModel : BaseViewModel, IDisposable
         Title = "Console";
 
         _subs.Add(_server.LogOutput.Subscribe(line => OnUi(() => AppendServerRpt(line))));
+
+        // SteamCMD / updater output is merged into the single ATLAS Console view rather than living in its
+        // own pane, so one place shows what ATLAS is doing and what the process it spawned is reporting.
+        Updater.OutputLine += line => AppLog.AppendExternal("SteamCMD", line);
     }
 
-    /// <summary>Lands the Console page on the Updates tab (index 2). Called by the startup update banner's
-    /// "Update" button so the user arrives on the in-app updater rather than the default ATLAS Log tab.</summary>
-    public void ShowUpdatesTab() => SelectedTabIndex = 2;
+    /// <summary>Lands the Console page on the ATLAS Console tab (index 0), where the update controls now live
+    /// pinned above the log. Called by the update banner's "Update" button.</summary>
+    public void ShowUpdatesTab() => SelectedTabIndex = 0;
 
     // ----- Server RPT log viewer -----
 

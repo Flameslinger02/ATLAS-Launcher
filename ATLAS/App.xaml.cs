@@ -117,6 +117,10 @@ public partial class App : Application
 
             // System tray (Phase 0 Q2 = yes). Created after the window exists so it can manage hide/restore.
             _host.Services.GetRequiredService<Core.Services.TrayService>().Initialize(window);
+
+            // Opt-in developer diagnostics. Starts watching for server sessions; does nothing at all unless
+            // the user has ticked "Help the developer" in Settings.
+            _host.Services.GetRequiredService<IDiagnosticsProbeService>().Start();
         }
         catch (Exception ex)
         {

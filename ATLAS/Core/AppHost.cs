@@ -59,6 +59,7 @@ public static class AppHost
                 services.AddSingleton<ISteamQueryService, SteamQueryService>();
                 services.AddSingleton<IPublicIpService, PublicIpService>();
                 services.AddSingleton<ISteamMasterListService, SteamMasterListService>();
+                services.AddSingleton<IDiagnosticsProbeService, DiagnosticsProbeService>();
                 services.AddSingleton<IRptAnalyzerService, RptAnalyzerService>();
                 services.AddSingleton<IBackupService, BackupService>();
                 services.AddSingleton<IArmaInstallLocator, ArmaInstallLocator>();

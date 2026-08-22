@@ -90,42 +90,107 @@
         <!-- ===== Console = logs + updates ===== -->
         <TabControl Background="Transparent" BorderThickness="0" SelectedIndex="{Binding SelectedTabIndex}">
 
-            <!-- ATLAS App Log -->
-            <TabItem Header="ATLAS Log" DataContext="{Binding AppLog}">
+            <!-- ATLAS Console = update controls pinned on top + the merged ATLAS/SteamCMD log below -->
+            <TabItem Header="ATLAS Console">
                 <DockPanel Margin="0,8,0,0">
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                        <Button DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="Export" Margin="0"
-                                Command="{Binding ExportCommand}"/>
-                        <Button DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="Clear"
-                                Command="{Binding ClearCommand}"/>
-                        <CheckBox DockPanel.Dock="Right" Content="Pause" IsChecked="{Binding IsPaused}"/>
-                        <TextBox Width="220" HorizontalAlignment="Left" VerticalContentAlignment="Center"
-                                 Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
-                        <ComboBox Width="120" Margin="8,0,0,0" HorizontalAlignment="Left"
-                                  ItemsSource="{Binding LevelOptions}" SelectedItem="{Binding MinLevel}"/>
-                        <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" Margin="12,0,0,0"
-                                   Foreground="{DynamicResource Atlas.Brush.TextSecondary}"/>
+
+                    <!-- ===== Update controls (ATLAS launcher | Arma 3 server), side by side ===== -->
+                    <Grid DockPanel.Dock="Top" DataContext="{Binding Updater}" Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- ATLAS launcher -->
+                        <Border Grid.Column="0" Style="{StaticResource Card}" Margin="0,0,6,0">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SectionTitle}" Text="ATLAS Launcher"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="Current:" Foreground="{DynamicResource Atlas.Brush.TextSecondary}"/>
+                                    <TextBlock Text="{Binding CurrentVersionText}" Margin="6,0,16,0"
+                                               Foreground="{DynamicResource Atlas.Brush.TextPrimary}" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Latest:" Foreground="{DynamicResource Atlas.Brush.TextSecondary}"/>
+                                    <TextBlock Text="{Binding LatestVersionText}" Margin="6,0,0,0"
+                                               Foreground="{DynamicResource Atlas.Brush.TextPrimary}" FontWeight="SemiBold"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Style="{StaticResource Atlas.Button.Primary}" Content="Update ATLAS" Padding="14,6"
+                                            Command="{Binding UpdateAtlasCommand}"/>
+                                    <ProgressBar Width="120" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
+                                                 Minimum="0" Maximum="1" Value="{Binding AtlasProgress}"
+                                                 Visibility="{Binding IsUpdatingAtlas, Converter={StaticResource BoolToVisibility}}"/>
+                                    <TextBlock Text="{Binding AtlasStatus}" VerticalAlignment="Center" Margin="12,0,0,0"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource Atlas.Brush.TextSecondary}"/>
+                                </StackPanel>
+                                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource Atlas.Brush.TextSecondary}"
+                                           Text="Downloads the latest portable build, then closes and relaunches ATLAS automatically."/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Arma 3 server -->
+                        <Border Grid.Column="1" Style="{StaticResource Card}" Margin="6,0,0,0">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SectionTitle}" Text="Arma 3 Dedicated Server"/>
+                                <DockPanel Margin="0,0,0,8">
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="Browse…" Margin="6,0,0,0"
+                                            Command="{Binding BrowseArmaDirCommand}"/>
+                                    <TextBox Text="{Binding ArmaServerDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                             VerticalContentAlignment="Center"/>
+                                </DockPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Style="{StaticResource Atlas.Button.Primary}" Content="Install / Update Server" Padding="14,6"
+                                            Command="{Binding UpdateArmaCommand}"/>
+                                    <Button Style="{StaticResource Tool}" Content="Cancel" Margin="8,0,0,0"
+                                            Command="{Binding CancelArmaCommand}"/>
+                                    <CheckBox Content="Profiling branch" Margin="12,0,0,0"
+                                              IsChecked="{Binding UseProfilingBranch}"/>
+                                </StackPanel>
+                                <Button Style="{StaticResource Atlas.Button.Secondary}" Content="Update &amp; Restart Now" Padding="14,6"
+                                        HorizontalAlignment="Left" Margin="0,10,0,0"
+                                        Command="{Binding UpdateAndRestartNowCommand}"
+                                        ToolTip="Updates the Arma server and the active profile's Workshop mods, then restarts the server."/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- ===== Merged console: ATLAS's own log + live SteamCMD output ===== -->
+                    <DockPanel DataContext="{Binding AppLog}">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="Export" Margin="0"
+                                    Command="{Binding ExportCommand}"/>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="Clear"
+                                    Command="{Binding ClearCommand}"/>
+                            <CheckBox DockPanel.Dock="Right" Content="Pause" IsChecked="{Binding IsPaused}"/>
+                            <TextBox Width="220" HorizontalAlignment="Left" VerticalContentAlignment="Center"
+                                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
+                            <ComboBox Width="120" Margin="8,0,0,0" HorizontalAlignment="Left"
+                                      ItemsSource="{Binding LevelOptions}" SelectedItem="{Binding MinLevel}"/>
+                            <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" Margin="12,0,0,0"
+                                       Foreground="{DynamicResource Atlas.Brush.TextSecondary}"/>
+                        </DockPanel>
+                        <Border Background="{DynamicResource Atlas.Brush.Surface}"
+                                BorderBrush="{DynamicResource Atlas.Brush.Border}" BorderThickness="1" CornerRadius="4">
+                            <ListBox x:Name="AppLogList" ItemsSource="{Binding Entries}" Background="Transparent" BorderThickness="0"
+                                     FontFamily="Consolas" FontSize="12"
+                                     b:AutoScrollBehavior.StickToBottom="True"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Setter Property="Padding" Value="10,1"/>
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Display}" Style="{StaticResource LogLine}"/>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Border>
                     </DockPanel>
-                    <Border Background="{DynamicResource Atlas.Brush.Surface}"
-                            BorderBrush="{DynamicResource Atlas.Brush.Border}" BorderThickness="1" CornerRadius="4">
-                        <ListBox x:Name="AppLogList" ItemsSource="{Binding Entries}" Background="Transparent" BorderThickness="0"
-                                 FontFamily="Consolas" FontSize="12"
-                                 b:AutoScrollBehavior.StickToBottom="True"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Auto">
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem">
-                                    <Setter Property="Background" Value="Transparent"/>
-                                    <Setter Property="Padding" Value="10,1"/>
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                </Style>
-                            </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding Display}" Style="{StaticResource LogLine}"/>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                    </Border>
                 </DockPanel>
             </TabItem>
 
@@ -164,88 +229,6 @@
                 </DockPanel>
             </TabItem>
 
-            <!-- Updates (Arma 3 server + ATLAS launcher) -->
-            <TabItem Header="Updates" DataContext="{Binding Updater}">
-                <Grid Margin="0,8,0,0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-
-                    <!-- ATLAS launcher -->
-                    <Border Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,12">
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource SectionTitle}" Text="ATLAS Launcher"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                <TextBlock Text="Current:" Foreground="{DynamicResource Atlas.Brush.TextSecondary}"/>
-                                <TextBlock Text="{Binding CurrentVersionText}" Margin="6,0,16,0"
-                                           Foreground="{DynamicResource Atlas.Brush.TextPrimary}" FontWeight="SemiBold"/>
-                                <TextBlock Text="Latest:" Foreground="{DynamicResource Atlas.Brush.TextSecondary}"/>
-                                <TextBlock Text="{Binding LatestVersionText}" Margin="6,0,0,0"
-                                           Foreground="{DynamicResource Atlas.Brush.TextPrimary}" FontWeight="SemiBold"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <Button Style="{StaticResource Atlas.Button.Primary}" Content="Update ATLAS" Padding="14,6"
-                                        Command="{Binding UpdateAtlasCommand}"/>
-                                <ProgressBar Width="180" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
-                                             Minimum="0" Maximum="1" Value="{Binding AtlasProgress}"
-                                             Visibility="{Binding IsUpdatingAtlas, Converter={StaticResource BoolToVisibility}}"/>
-                                <TextBlock Text="{Binding AtlasStatus}" VerticalAlignment="Center" Margin="12,0,0,0"
-                                           Foreground="{DynamicResource Atlas.Brush.TextSecondary}"/>
-                            </StackPanel>
-                            <TextBlock Margin="0,8,0,0" TextWrapping="Wrap"
-                                       Foreground="{DynamicResource Atlas.Brush.TextSecondary}"
-                                       Text="Downloads the latest portable build, then closes and relaunches ATLAS automatically."/>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Arma 3 server -->
-                    <Border Grid.Row="1" Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource SectionTitle}" Text="Arma 3 Dedicated Server"/>
-                            <DockPanel Margin="0,0,0,8">
-                                <Button DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="Browse…" Margin="6,0,0,0"
-                                        Command="{Binding BrowseArmaDirCommand}"/>
-                                <TextBox Text="{Binding ArmaServerDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                         VerticalContentAlignment="Center"/>
-                            </DockPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <Button Style="{StaticResource Atlas.Button.Primary}" Content="Install / Update Server" Padding="14,6"
-                                        Command="{Binding UpdateArmaCommand}"/>
-                                <Button Style="{StaticResource Tool}" Content="Cancel" Margin="8,0,0,0"
-                                        Command="{Binding CancelArmaCommand}"/>
-                                <CheckBox Content="Profiling branch" Margin="12,0,0,0"
-                                          IsChecked="{Binding UseProfilingBranch}"/>
-                            </StackPanel>
-                            <Separator Margin="0,12" Background="{DynamicResource Atlas.Brush.Border}"/>
-                            <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                                       Foreground="{DynamicResource Atlas.Brush.TextSecondary}"
-                                       Text="One-click maintenance: updates the Arma server and the active profile's Workshop mods, then restarts the server."/>
-                            <Button Style="{StaticResource Atlas.Button.Secondary}" Content="Update &amp; Restart Now" Padding="14,6"
-                                    HorizontalAlignment="Left" Command="{Binding UpdateAndRestartNowCommand}"/>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- SteamCMD output -->
-                    <Border Grid.Row="2" Margin="0,12,0,0"
-                            Background="{DynamicResource Atlas.Brush.Surface}"
-                            BorderBrush="{DynamicResource Atlas.Brush.Border}" BorderThickness="1" CornerRadius="4">
-                        <ListBox x:Name="ArmaOutputList" ItemsSource="{Binding ArmaOutput}" Background="Transparent" BorderThickness="0"
-                                 FontFamily="Consolas" FontSize="12"
-                                 b:AutoScrollBehavior.StickToBottom="True"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Auto">
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem">
-                                    <Setter Property="Background" Value="Transparent"/>
-                                    <Setter Property="Padding" Value="10,1"/>
-                                    <Setter Property="Foreground" Value="{DynamicResource Atlas.Brush.TextSecondary}"/>
-                                </Style>
-                            </ListBox.ItemContainerStyle>
-                        </ListBox>
-                    </Border>
-                </Grid>
-            </TabItem>
         </TabControl>
     </Grid>
 </UserControl>

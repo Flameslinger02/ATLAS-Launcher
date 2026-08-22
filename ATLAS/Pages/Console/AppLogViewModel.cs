@@ -43,6 +43,25 @@ public partial class AppLogViewModel : BaseViewModel, IDisposable
         _sub = _log.Logged.Subscribe(e => OnUi(() => OnLogged(e)));
     }
 
+    /// <summary>
+    /// Appends a line from a process ATLAS spawned (currently SteamCMD) into the same console view, tagged
+    /// with its source, so search / level filter / Pause / Clear / Export all cover it too. Deliberately does
+    /// NOT go through Serilog: this output is verbose (SteamCMD emits a progress line several times a second)
+    /// and would bloat the on-disk log for no diagnostic gain. It lands in the in-memory ring only, alongside
+    /// ATLAS's own entries, and is treated as Information so the default filter shows it.
+    /// </summary>
+    public void AppendExternal(string source, string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return;
+        OnUi(() => OnLogged(new LogEntry
+        {
+            Timestamp = DateTime.Now,
+            Severity = 2,               // Information
+            Level = source,             // rendered in place of INF/WRN, e.g. "SteamCMD"
+            Message = line.TrimEnd(),
+        }));
+    }
+
     private void OnLogged(LogEntry entry)
     {
         _all.Add(entry);

@@ -2,6 +2,33 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.9] — 2026-07-30
+
+### Added
+- **Arma 3 v2.22 server options.** New settings on the profile: a separate **console timestamp** format
+  (`none`/`short`/`full`, independent of the log-file one), **CPU affinity** and **main-thread affinity**
+  masks, and **extra key folders** for loading mod `.bikey` files from outside the game's own Keys folder.
+- **Advanced server options that ATLAS never exposed before** — a new ADVANCED OPTIONS card covering
+  "object not found" logging, skipping `description.ext` parsing (much faster mission lists when you have
+  many missions, at the cost of showing filenames instead of mission names), ignoring mission load errors,
+  and the message-queue logging threshold for tracking down network spam.
+- **Load base-game DLC folders** toggle — Bohemia's official workaround for the v2.22 issue where a
+  standalone server loads add-ons from the wrong installation. Off by default; it changes mod load order.
+- **"Help the developer" diagnostics (opt-in, off by default).** Settings gained a checkbox that, when
+  enabled, has ATLAS ask your running server a few harmless questions once per start and save the answers
+  to a text file in its Logs folder, plus an **Open Log Folder** button to find it. Nothing is uploaded —
+  the file stays on your PC until you choose to send it, it contains no player names, Steam IDs or IP
+  addresses, and you can read it first.
+
+### Changed
+- **Console is now one "ATLAS Console" tab.** The separate Updates tab is gone: the ATLAS Launcher and
+  Arma 3 Server update controls sit side by side at the top, and below them a single console shows ATLAS's
+  own log and live SteamCMD output together, with SteamCMD lines tagged so you can tell them apart. The
+  search box, level filter, Pause, Clear and Export now cover both — so you can search a download for
+  errors, or pause mid-update. Server RPT remains its own tab.
+- ATLAS now writes a `class AdvancedOptions` block into `server.cfg`. Its values match the game's own
+  defaults unless you change them, so existing servers behave exactly as before.
+
 ## [0.4.8] — 2026-07-30
 
 ### Added

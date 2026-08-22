@@ -39,6 +39,20 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         L("// --- Logging ---");
         L($"logFile = {Str(p.LogFile)};");
         L($"timeStampFormat = {Str(p.TimeStampFormat ? "short" : "none")};");
+        // Console timestamps are separate from the log file's (Arma 3 v2.22+).
+        L($"timeStampFormatConsole = {Str(ConsoleStamp(p.TimeStampFormatConsole))};");
+        L();
+
+        // Long-standing options (2.02-2.08) that ATLAS did not previously emit. Values below match the
+        // engine defaults unless the profile changes them.
+        L("// --- Advanced ---");
+        L("class AdvancedOptions");
+        L("{");
+        L($"    logObjectNotFound = {(p.LogObjectNotFound ? 1 : 0)};");
+        L($"    skipDescriptionParsing = {(p.SkipDescriptionParsing ? 1 : 0)};");
+        L($"    ignoreMissionLoadErrors = {(p.IgnoreMissionLoadErrors ? 1 : 0)};");
+        L($"    queueSizeLogG = {Math.Max(0, p.QueueSizeLogG)};");
+        L("};");
         L();
 
         L("// --- Network ---");
@@ -287,7 +301,12 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         // Launcher lists them and offers to download them), -serverMod= entries are never sent to clients.
         // Enabled creator/platform DLC folders lead the client-facing -mod= list.
         var ordered = p.Mods.OrderBy(m => m.LoadOrder).ToList();
-        var regular = string.Join(";", EnabledDlcFolders(p)
+        // Base-game DLC folders lead when the 2.22 wrong-installation workaround is enabled, then creator
+        // DLC, then the profile's mods.
+        var leading = p.LoadBaseDlcFolders
+            ? BaseDlcFolders.Concat(EnabledDlcFolders(p))
+            : EnabledDlcFolders(p);
+        var regular = string.Join(";", leading
             .Concat(ordered.Where(m => m.EnabledForServer && !IsServerOnlyMod(m)).Select(ModFolder))
             .Where(s => s.Length > 0));
         var serverOnly = string.Join(";", ordered
@@ -295,6 +314,12 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
             .Select(ModFolder).Where(s => s.Length > 0));
         if (regular.Length > 0) Flag($"-mod={MaybeQuote(regular)}");
         if (serverOnly.Length > 0) Flag($"-serverMod={MaybeQuote(serverOnly)}");
+
+        // NOTE: -mpmissions= (custom MPMissions folder, Arma 3 v2.22+) is deliberately NOT emitted yet.
+        // The Biki states "The RCon missions command does not work with custom -mpmissions=", and that is
+        // exactly the command behind ATLAS's RCON + Dashboard mission lists, so emitting this would silently
+        // break them. It ships together with the #mpmissions replacement once that command's output format
+        // is known. Full spec + the relative-path requirement: docs/arma-2.22-support-plan.md.
 
         Flag(p.EnableBattlEye ? "-BattlEye" : "-noBattlEye");
         // Pin BattlEye's config folder to where ATLAS writes beserver_x64.cfg. Without -bepath the BE
@@ -314,6 +339,16 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         if (p.AutoInit) Flag("-autoInit");   // startup param, not a cfg key; needs persistent=1 (forced in server.cfg)
         if (p.CpuCount > 0) Flag($"-cpuCount={p.CpuCount}");
         if (p.ExThreads > 0) Flag($"-exThreads={p.ExThreads}");
+        // CPU affinity masks (Arma 3 v2.22+), passed through verbatim — e.g. 0xFF. The engine echoes the
+        // applied value to the RPT, and logs there if it could not be applied.
+        if (!string.IsNullOrWhiteSpace(p.CpuAffinity))
+            Flag($"-cpuAffinity={p.CpuAffinity.Trim()}");
+        if (!string.IsNullOrWhiteSpace(p.CpuMainThreadAffinity))
+            Flag($"-cpuMainThreadAffinity={p.CpuMainThreadAffinity.Trim()}");
+        // Extra .bikey folders (Arma 3 v2.22+). ADDS to the base game "keys" folder; a "!keys" entry in the
+        // list excludes that default.
+        if (!string.IsNullOrWhiteSpace(p.KeysFolder))
+            Flag($"-keysFolder={MaybeQuote(p.KeysFolder.Trim())}");
         if (p.MaxMem > 0) Flag($"-maxMem={p.MaxMem}");
         if (p.EnableHT) Flag("-enableHT");
         if (p.HugePages) Flag("-hugePages");
@@ -404,6 +439,26 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
     /// <c>EnabledForClient</c>).
     /// </summary>
     internal static bool IsServerOnlyMod(ArmaModEntry m) => m.EnabledForServer && !m.EnabledForClient;
+
+    /// <summary>Clamps a console timestamp setting to the three values Arma accepts.</summary>
+    private static string ConsoleStamp(string? value) =>
+        value?.Trim().ToLowerInvariant() switch
+        {
+            "short" => "short",
+            "full" => "full",
+            _ => "none",
+        };
+
+    /// <summary>
+    /// The base-game DLC folder names, in Bohemia's documented order. This is the official workaround for
+    /// the Arma 3 v2.22 known issue where the standalone dedicated server loads add-ons from the wrong
+    /// installation; it is opt-in via <see cref="ServerProfile.LoadBaseDlcFolders"/>.
+    /// </summary>
+    internal static readonly string[] BaseDlcFolders =
+    {
+        "curator", "kart", "heli", "mark", "expansion", "jets",
+        "argo", "orange", "tacops", "tank", "enoch", "aow",
+    };
 
     /// <summary>The Arma root folder names for the enabled creator/platform DLC, in a stable order.</summary>
     internal static IEnumerable<string> EnabledDlcFolders(ServerProfile p)

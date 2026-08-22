@@ -24,7 +24,6 @@ public partial class UpdaterViewModel : BaseViewModel
     private readonly IServerMaintenanceService _maintenance;
     private readonly IProfileService _profiles;
 
-    private const int MaxOutputLines = 1000;
     private CancellationTokenSource? _armaCts;
     private CancellationTokenSource? _maintCts;
 
@@ -34,7 +33,13 @@ public partial class UpdaterViewModel : BaseViewModel
     [ObservableProperty] private bool _isUpdatingArma;
     [ObservableProperty] private bool _isMaintenanceRunning;
 
-    public ObservableCollection<string> ArmaOutput { get; } = new();
+    /// <summary>
+    /// Raised for every line of SteamCMD (and updater) output. The Console page merges these into the single
+    /// ATLAS Console view rather than keeping a second output pane, so the updater no longer owns a
+    /// collection of its own — see <c>ConsoleViewModel</c>, which forwards this to
+    /// <c>AppLogViewModel.AppendExternal</c>.
+    /// </summary>
+    public event Action<string>? OutputLine;
 
     /// <summary>The auto-detected server directory, shown as the textbox watermark when nothing is saved.</summary>
     public string DetectedArmaDirectory { get; }
@@ -115,7 +120,6 @@ public partial class UpdaterViewModel : BaseViewModel
 
         _armaCts = new CancellationTokenSource();
         IsUpdatingArma = true;
-        ArmaOutput.Clear();
         var updatingGame = ArmaInstallLocator.LooksLikeGameInstall(dir);
         AppendArma(updatingGame
             ? $"Updating Arma 3 in place (game install — the dedicated server ships with it):\r\n  {dir}"
@@ -184,7 +188,6 @@ public partial class UpdaterViewModel : BaseViewModel
 
         _maintCts = new CancellationTokenSource();
         IsMaintenanceRunning = true;
-        ArmaOutput.Clear();
         AppendArma($"Update & Restart for '{profile.Name}'…");
         var progress = new Progress<string>(line => OnUi(() => AppendArma(line)));
         try
@@ -213,8 +216,7 @@ public partial class UpdaterViewModel : BaseViewModel
     private void AppendArma(string line)
     {
         foreach (var part in line.Replace("\r\n", "\n").Split('\n'))
-            ArmaOutput.Add(part);
-        while (ArmaOutput.Count > MaxOutputLines) ArmaOutput.RemoveAt(0);
+            OutputLine?.Invoke(part);
     }
 
     // ----------------------------------------------------------------- ATLAS launcher

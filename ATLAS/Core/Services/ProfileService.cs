@@ -504,8 +504,10 @@ ON CONFLICT(WorkshopId, LocalPath) DO UPDATE SET
         "ArmaProfileName", "Port", "EnableBattlEye", "FilePatching", "ServerFilePatching", "NoSound", "NoSplash", "SkipIntro",
         "WorldEmpty", "NetLog", "LoadMissionToMemory", "NoPause", "NoLogs", "RankingEnabled", "RankingFile",
         "EnableHT", "HugePages", "CpuCount", "ExThreads", "MaxMem", "Malloc", "BandwidthAlg", "LimitFPS",
+        "CpuAffinity", "CpuMainThreadAffinity", "KeysFolder", "LoadBaseDlcFolders",
         "ServerName", "ServerPassword", "AdminPassword", "MaxPlayers", "MotdInterval", "LogFile",
-        "TimeStampFormat", "DrawingInMap",
+        "TimeStampFormat", "DrawingInMap", "TimeStampFormatConsole",
+        "LogObjectNotFound", "SkipDescriptionParsing", "IgnoreMissionLoadErrors", "QueueSizeLogG",
         "MaxPing", "MaxDesync", "MaxPacketLoss", "MaxMsgSend", "MaxSizeNonguaranteed", "MaxSizeGuaranteed",
         "MinBandwidth", "MaxBandwidth", "MinErrorToSend", "MinErrorToSendNear", "Loopback", "Upnp",
         "DisconnectTimeout", "MaxDisconnectTimeout",
@@ -572,6 +574,10 @@ ON CONFLICT(WorkshopId, LocalPath) DO UPDATE SET
         cmd.Parameters.AddWithValue("@Malloc", p.Malloc);
         cmd.Parameters.AddWithValue("@BandwidthAlg", p.BandwidthAlg);
         cmd.Parameters.AddWithValue("@LimitFPS", p.LimitFPS);
+        cmd.Parameters.AddWithValue("@CpuAffinity", p.CpuAffinity ?? string.Empty);
+        cmd.Parameters.AddWithValue("@CpuMainThreadAffinity", p.CpuMainThreadAffinity ?? string.Empty);
+        cmd.Parameters.AddWithValue("@KeysFolder", p.KeysFolder ?? string.Empty);
+        cmd.Parameters.AddWithValue("@LoadBaseDlcFolders", p.LoadBaseDlcFolders);
         cmd.Parameters.AddWithValue("@ServerName", p.ServerName);
         cmd.Parameters.AddWithValue("@ServerPassword", p.ServerPassword);
         cmd.Parameters.AddWithValue("@AdminPassword", p.AdminPassword);
@@ -580,6 +586,11 @@ ON CONFLICT(WorkshopId, LocalPath) DO UPDATE SET
         cmd.Parameters.AddWithValue("@LogFile", p.LogFile);
         cmd.Parameters.AddWithValue("@TimeStampFormat", p.TimeStampFormat);
         cmd.Parameters.AddWithValue("@DrawingInMap", p.DrawingInMap);
+        cmd.Parameters.AddWithValue("@TimeStampFormatConsole", p.TimeStampFormatConsole ?? "none");
+        cmd.Parameters.AddWithValue("@LogObjectNotFound", p.LogObjectNotFound);
+        cmd.Parameters.AddWithValue("@SkipDescriptionParsing", p.SkipDescriptionParsing);
+        cmd.Parameters.AddWithValue("@IgnoreMissionLoadErrors", p.IgnoreMissionLoadErrors);
+        cmd.Parameters.AddWithValue("@QueueSizeLogG", p.QueueSizeLogG);
         cmd.Parameters.AddWithValue("@MaxPing", p.MaxPing);
         cmd.Parameters.AddWithValue("@MaxDesync", p.MaxDesync);
         cmd.Parameters.AddWithValue("@MaxPacketLoss", p.MaxPacketLoss);
@@ -728,6 +739,10 @@ ON CONFLICT(WorkshopId, LocalPath) DO UPDATE SET
             Malloc = S("Malloc"),
             BandwidthAlg = I("BandwidthAlg"),
             LimitFPS = I("LimitFPS"),
+            CpuAffinity = S("CpuAffinity"),
+            CpuMainThreadAffinity = S("CpuMainThreadAffinity"),
+            KeysFolder = S("KeysFolder"),
+            LoadBaseDlcFolders = B("LoadBaseDlcFolders"),
             ServerName = S("ServerName"),
             ServerPassword = S("ServerPassword"),
             AdminPassword = S("AdminPassword"),
@@ -736,6 +751,11 @@ ON CONFLICT(WorkshopId, LocalPath) DO UPDATE SET
             LogFile = S("LogFile"),
             TimeStampFormat = B("TimeStampFormat"),
             DrawingInMap = B("DrawingInMap"),
+            TimeStampFormatConsole = S("TimeStampFormatConsole"),
+            LogObjectNotFound = B("LogObjectNotFound"),
+            SkipDescriptionParsing = B("SkipDescriptionParsing"),
+            IgnoreMissionLoadErrors = B("IgnoreMissionLoadErrors"),
+            QueueSizeLogG = I("QueueSizeLogG"),
             MaxPing = I("MaxPing"),
             MaxDesync = I("MaxDesync"),
             MaxPacketLoss = I("MaxPacketLoss"),

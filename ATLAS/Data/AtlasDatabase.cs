@@ -264,6 +264,25 @@ public sealed class AtlasDatabase
                     await fold.ExecuteNonQueryAsync().ConfigureAwait(false);
                 }
 
+                // v13 -> v14: Arma 3 v2.22 server options + the class AdvancedOptions block (2.02-2.08
+                // options ATLAS never emitted). Migration-only columns — never add these to CreateAllTables.
+                if (currentVersion < 14)
+                {
+                    await using var alter = conn.CreateCommand();
+                    alter.Transaction = tx;
+                    alter.CommandText =
+                        "ALTER TABLE ServerProfiles ADD COLUMN CpuAffinity TEXT NOT NULL DEFAULT '';" +
+                        "ALTER TABLE ServerProfiles ADD COLUMN CpuMainThreadAffinity TEXT NOT NULL DEFAULT '';" +
+                        "ALTER TABLE ServerProfiles ADD COLUMN KeysFolder TEXT NOT NULL DEFAULT '';" +
+                        "ALTER TABLE ServerProfiles ADD COLUMN LoadBaseDlcFolders INTEGER NOT NULL DEFAULT 0;" +
+                        "ALTER TABLE ServerProfiles ADD COLUMN TimeStampFormatConsole TEXT NOT NULL DEFAULT 'none';" +
+                        "ALTER TABLE ServerProfiles ADD COLUMN LogObjectNotFound INTEGER NOT NULL DEFAULT 1;" +
+                        "ALTER TABLE ServerProfiles ADD COLUMN SkipDescriptionParsing INTEGER NOT NULL DEFAULT 0;" +
+                        "ALTER TABLE ServerProfiles ADD COLUMN IgnoreMissionLoadErrors INTEGER NOT NULL DEFAULT 0;" +
+                        "ALTER TABLE ServerProfiles ADD COLUMN QueueSizeLogG INTEGER NOT NULL DEFAULT 0;";
+                    await alter.ExecuteNonQueryAsync().ConfigureAwait(false);
+                }
+
                 await using (var setVersion = conn.CreateCommand())
                 {
                     setVersion.Transaction = tx;

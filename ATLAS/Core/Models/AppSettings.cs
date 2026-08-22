@@ -42,6 +42,14 @@ public class AppSettings
     /// check and anything else on this IP.
     /// </summary>
     public int UpdateCheckIntervalMinutes { get; set; } = 5;
+
+    // ----- Diagnostics -----
+    /// <summary>
+    /// Opt-in. When on, ATLAS runs a few read-only server probes once per server session and writes the
+    /// answers to a report under <c>%AppData%\ATLAS\Logs</c> for the user to send to the developer. Nothing
+    /// is uploaded anywhere — the file stays on disk until the user chooses to share it. Off by default.
+    /// </summary>
+    public bool HelpDeveloperDiagnostics { get; set; }
     public string GitHubOwner { get; set; } = AppConstants.GitHubOwner;
     public string GitHubRepo { get; set; } = AppConstants.GitHubRepo;
     public DateTime? LastUpdateCheck { get; set; }

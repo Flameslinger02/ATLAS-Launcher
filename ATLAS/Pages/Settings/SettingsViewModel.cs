@@ -46,6 +46,9 @@ public partial class SettingsViewModel : BaseViewModel
     // ----- Updates -----
     [ObservableProperty] private bool _checkUpdatesOnStartup;
     [ObservableProperty] private int _updateCheckIntervalMinutes;
+
+    // ----- Diagnostics -----
+    [ObservableProperty] private bool _helpDeveloperDiagnostics;
     [ObservableProperty] private string _gitHubOwner = string.Empty;
     [ObservableProperty] private string _gitHubRepo = string.Empty;
     [ObservableProperty] private string _lastUpdateText = "Never checked.";
@@ -118,6 +121,7 @@ public partial class SettingsViewModel : BaseViewModel
         MinimizeToTray = s.MinimizeToTray;
         CheckUpdatesOnStartup = s.CheckUpdatesOnStartup;
         UpdateCheckIntervalMinutes = s.UpdateCheckIntervalMinutes;
+        HelpDeveloperDiagnostics = s.HelpDeveloperDiagnostics;
         GitHubOwner = s.GitHubOwner;
         GitHubRepo = s.GitHubRepo;
         LogLevel = s.LogLevel;
@@ -404,6 +408,7 @@ public partial class SettingsViewModel : BaseViewModel
         s.MinimizeToTray = MinimizeToTray;
         s.CheckUpdatesOnStartup = CheckUpdatesOnStartup;
         s.UpdateCheckIntervalMinutes = Math.Max(0, UpdateCheckIntervalMinutes);
+        s.HelpDeveloperDiagnostics = HelpDeveloperDiagnostics;
         s.GitHubOwner = GitHubOwner?.Trim() ?? string.Empty;
         s.GitHubRepo = GitHubRepo?.Trim() ?? string.Empty;
         s.LogLevel = LogLevel;

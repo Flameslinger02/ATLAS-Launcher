@@ -552,6 +552,27 @@
                                             <CheckBox Content="Short timestamp in logs" IsChecked="{Binding Profile.TimeStampFormat}"/>
                                             <TextBlock Style="{StaticResource Lbl}" Text="Log file name"/>
                                             <TextBox Text="{Binding Profile.LogFile}"/>
+                                            <TextBlock Style="{StaticResource Lbl}" Text="Console timestamp"/>
+                                            <ComboBox ItemsSource="{Binding TimeStampConsoleOptions}"
+                                                      SelectedItem="{Binding Profile.TimeStampFormatConsole}"
+                                                      ToolTip="Arma 3 v2.22+. Timestamp shown on each line in the server console window. Separate from the log-file timestamp above."/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}">
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource Hdr}" Text="ADVANCED OPTIONS"/>
+                                            <CheckBox Content="Log &quot;object not found&quot; messages"
+                                                      IsChecked="{Binding Profile.LogObjectNotFound}"
+                                                      ToolTip="Uncheck to stop the server logging &quot;Server: Object not found&quot; lines. Handy when a mission floods the log with them."/>
+                                            <CheckBox Content="Skip parsing description.ext / mission.sqm"
+                                                      IsChecked="{Binding Profile.SkipDescriptionParsing}"
+                                                      ToolTip="Loads the mission list much faster when you have many missions, at a cost: entries show the .pbo filename instead of the mission's configured name, and OverviewText stops working."/>
+                                            <CheckBox Content="Ignore mission load errors"
+                                                      IsChecked="{Binding Profile.IgnoreMissionLoadErrors}"
+                                                      ToolTip="Checked: the mission loads no matter how many load errors occur. Unchecked (default): the server aborts loading and returns to mission selection."/>
+                                            <TextBlock Style="{StaticResource Lbl}" Text="Message-queue log threshold, bytes (0 = off)"/>
+                                            <TextBox Style="{StaticResource Num}" Text="{Binding Profile.QueueSizeLogG}"
+                                                     ToolTip="When #monitor is running and a player's guaranteed message queue grows past this many bytes (1000000 = 1 MB), that player's message types and sizes are dumped to a log file next to the .rpt. Useful for tracking down network spam. 0 disables it."/>
                                         </StackPanel>
                                     </Border>
                                     <Border Style="{StaticResource Card}">
@@ -845,6 +866,23 @@
                                             <TextBox Style="{StaticResource Num}" Text="{Binding Profile.LimitFPS}"/>
                                             <CheckBox Content="Enable hyper-threading (-enableHT)" IsChecked="{Binding Profile.EnableHT}"/>
                                             <CheckBox Content="Huge pages (-hugePages)" IsChecked="{Binding Profile.HugePages}"/>
+                                            <TextBlock Style="{StaticResource Lbl}" Text="CPU affinity mask (blank = OS decides)"/>
+                                            <TextBox Text="{Binding Profile.CpuAffinity}"
+                                                     ToolTip="Arma 3 v2.22+. A Windows affinity mask in hex, e.g. 0xFF for the first 8 cores. Leave blank to let Windows schedule the server. The value actually applied is written to the server's .rpt log."/>
+                                            <TextBlock Style="{StaticResource Lbl}" Text="Main-thread affinity mask"/>
+                                            <TextBox Text="{Binding Profile.CpuMainThreadAffinity}"
+                                                     ToolTip="Arma 3 v2.22+. Pins just the main thread, e.g. 0x01 for the first core. Leave blank unless you are deliberately tuning core placement."/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}">
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource Hdr}" Text="KEYS &amp; COMPATIBILITY"/>
+                                            <TextBlock Style="{StaticResource Lbl}" Text="Extra key folders (-keysFolder)"/>
+                                            <TextBox Text="{Binding Profile.KeysFolder}"
+                                                     ToolTip="Arma 3 v2.22+. Extra folders to load mod .bikey files from, separated by semicolons. These are ADDED to the game's own keys folder — include !keys in the list if you want to exclude that default. Leave blank to keep ATLAS's normal key deployment only."/>
+                                            <CheckBox Content="Load base-game DLC folders (2.22 workaround)"
+                                                      IsChecked="{Binding Profile.LoadBaseDlcFolders}"
+                                                      ToolTip="Bohemia's official workaround for the Arma 3 v2.22 issue where the standalone server loads add-ons from the wrong installation. Adds curator, kart, heli, mark, expansion, jets, argo, orange, tacops, tank, enoch and aow to the front of the mod list. Off by default — it changes mod load order, so only turn it on if you hit that problem."/>
                                         </StackPanel>
                                     </Border>
                                     <Border Style="{StaticResource Card}">

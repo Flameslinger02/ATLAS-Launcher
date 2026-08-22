@@ -209,6 +209,25 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Help the developer (opt-in diagnostics) -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Section}" Text="Help the developer"/>
+                        <CheckBox Style="{StaticResource Check}"
+                                  Content="Collect a diagnostic report when my server starts"
+                                  IsChecked="{Binding HelpDeveloperDiagnostics}"/>
+                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                                   Text="Off by default. When on, ATLAS asks your running server a few harmless questions once per start (performance reporting and the mission list) and saves the answers to a text file in its Logs folder. Nothing is ever uploaded — the file stays on your PC until you choose to send it. No player names, Steam IDs or IP addresses are collected, and you can read the file first."/>
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button Content="Open Log Folder" Style="{StaticResource Atlas.Button.Primary}"
+                                    Command="{Binding OpenLogFolderCommand}"/>
+                            <TextBlock VerticalAlignment="Center" Margin="12,0,0,0"
+                                       Foreground="{DynamicResource Atlas.Brush.TextSecondary}"
+                                       Text="Reports are named atlas-diagnostics-&lt;date&gt;.txt"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- Appearance -->
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
