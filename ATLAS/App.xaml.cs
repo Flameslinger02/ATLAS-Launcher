@@ -118,6 +118,10 @@ public partial class App : Application
             // System tray (Phase 0 Q2 = yes). Created after the window exists so it can manage hide/restore.
             _host.Services.GetRequiredService<Core.Services.TrayService>().Initialize(window);
 
+            // Keep the shared RCON session connected whenever a BattlEye server is running, so the player
+            // list, quick actions and background features work without pressing Connect first.
+            _host.Services.GetRequiredService<IRconAutoConnectService>().Start();
+
             // Opt-in developer diagnostics. Starts watching for server sessions; does nothing at all unless
             // the user has ticked "Help the developer" in Settings.
             _host.Services.GetRequiredService<IDiagnosticsProbeService>().Start();

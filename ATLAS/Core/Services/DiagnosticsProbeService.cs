@@ -18,6 +18,12 @@ public interface IDiagnosticsProbeService
     /// <summary>Starts watching for server sessions. Safe to call once at startup; does nothing while the
     /// setting is off.</summary>
     void Start();
+
+    /// <summary>
+    /// Re-evaluates immediately — call this when the user switches the setting ON so they get a report from
+    /// the server that is already running, instead of waiting for the next restart.
+    /// </summary>
+    void RequestRun();
 }
 
 /// <inheritdoc cref="IDiagnosticsProbeService"/>
@@ -25,26 +31,27 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
 {
     private readonly ISettingsService _settings;
     private readonly IServerProcessService _server;
-    private readonly IBattlEyeRconClient _rcon;
+    private readonly IProfileService _profiles;
     private readonly List<IDisposable> _subs = new();
 
     /// <summary>Guards against running twice for one server session.</summary>
     private bool _ranThisSession;
-    private RconState _rconState = RconState.Disconnected;
     private ServerState _serverState = ServerState.Stopped;
 
     public DiagnosticsProbeService(ISettingsService settings, IServerProcessService server,
-        IBattlEyeRconClient rcon)
+        IProfileService profiles)
     {
         _settings = settings;
         _server = server;
-        _rcon = rcon;
+        _profiles = profiles;
     }
 
     public string ReportFolder => AppConstants.LogsDirectory;
 
     public void Start()
     {
+        // StateChanged is a BehaviorSubject, so this also seeds the current state for a server that was
+        // already running (or adopted) before ATLAS started.
         _subs.Add(_server.StateChanged.Subscribe(s =>
         {
             _serverState = s;
@@ -52,15 +59,21 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
             if (s is ServerState.Starting or ServerState.Stopped) _ranThisSession = false;
             MaybeRun();
         }));
-        _subs.Add(_rcon.StateChanged.Subscribe(s => { _rconState = s; MaybeRun(); }));
     }
 
-    /// <summary>Runs when the server is up AND RCON is connected — the probes need RCON to answer.</summary>
+    public void RequestRun() => MaybeRun();
+
+    /// <summary>
+    /// Runs once per server session while the setting is on. NOTE: this deliberately does NOT depend on the
+    /// shared RCON session from the Console/RCON page — that only connects when a user clicks Connect, which
+    /// never happens on an unattended server box. The probe opens its own short-lived RCON connection, the
+    /// same way the scheduler and the graceful-shutdown path do.
+    /// </summary>
     private void MaybeRun()
     {
         if (_ranThisSession) return;
         if (!_settings.Settings.HelpDeveloperDiagnostics) return;
-        if (_serverState != ServerState.Running || _rconState != RconState.Connected) return;
+        if (_serverState != ServerState.Running) return;
 
         _ranThisSession = true;
         _ = RunAsync();
@@ -70,52 +83,32 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
     {
         try
         {
-            var sb = new StringBuilder();
-            sb.AppendLine("ATLAS diagnostic report");
-            sb.AppendLine("=======================");
-            sb.AppendLine($"Generated : {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-            var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-            sb.AppendLine($"ATLAS     : v{(v is null ? "?" : $"{v.Major}.{v.Minor}.{v.Build}")}");
-            sb.AppendLine();
-            sb.AppendLine("This file contains server diagnostic output only — no player names, Steam IDs or");
-            sb.AppendLine("IP addresses are collected. You can read it before sending it on.");
-            sb.AppendLine();
+            var p = _profiles.ActiveProfile;
 
-            // Ask the server to report performance to RCON. Arma 3 v2.22+ takes "<console>,<rcon>" seconds;
-            // 0 for the console leg keeps the server window quiet. Output arrives asynchronously on the RCON
-            // message stream, so collect for a few seconds afterwards.
-            var perf = new List<string>();
-            using (_rcon.MessageReceived.Subscribe(line => { lock (perf) perf.Add(line); }))
+            // Say plainly in the app log why nothing was produced — the first version of this feature failed
+            // silently, which left the user hunting an empty folder.
+            if (p is null)
             {
-                await ProbeAsync(sb, "#monitords 0,1",
-                    "Server performance reporting to RCON (2.22+). Expected: periodic perf lines below.")
-                    .ConfigureAwait(false);
-
-                await Task.Delay(TimeSpan.FromSeconds(8)).ConfigureAwait(false);
-
-                sb.AppendLine("--- lines received after #monitords (8s window) ---");
-                lock (perf)
-                {
-                    if (perf.Count == 0) sb.AppendLine("(nothing received)");
-                    else foreach (var l in perf.Take(40)) sb.AppendLine(l);
-                }
-                sb.AppendLine();
-
-                // Stop the reporting again so an opted-in user is not left with a chatty server forever.
-                await ProbeAsync(sb, "#monitords 0,0", "Stop performance reporting.").ConfigureAwait(false);
+                Log.Information("Diagnostics: skipped — no active profile.");
+                return;
+            }
+            if (!p.EnableBattlEye || string.IsNullOrWhiteSpace(p.RconPassword))
+            {
+                Log.Information("Diagnostics: skipped — the profile has no BattlEye RCON password, and the " +
+                                "probes need RCON to answer.");
+                return;
             }
 
-            // The 2.22 replacement for "missions", and the old command, so the two can be compared.
-            await ProbeAsync(sb, "#mpmissions",
-                "2.22 mission list. Compare with the 'missions' output below.").ConfigureAwait(false);
-            await ProbeAsync(sb, "missions",
-                "Legacy mission list (documented NOT to work with a custom -mpmissions=).")
-                .ConfigureAwait(false);
+            using var rcon = new BattlEyeRconClient();
+            if (!await ConnectWithRetriesAsync(rcon, p).ConfigureAwait(false))
+            {
+                Log.Warning("Diagnostics: skipped — could not reach RCON on 127.0.0.1:{Port} after several " +
+                            "attempts.", p.RconPort);
+                return;
+            }
 
-            Directory.CreateDirectory(AppConstants.LogsDirectory);
-            var path = Path.Combine(AppConstants.LogsDirectory,
-                $"atlas-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
-            await File.WriteAllTextAsync(path, sb.ToString()).ConfigureAwait(false);
+            var path = await BuildReportAsync(cmd => rcon.SendCommandAsync(cmd), rcon.MessageReceived,
+                AppConstants.LogsDirectory, TimeSpan.FromSeconds(8)).ConfigureAwait(false);
 
             Log.Information("Diagnostics: wrote developer report to {Path}.", path);
         }
@@ -126,13 +119,91 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
         }
     }
 
-    private async Task ProbeAsync(StringBuilder sb, string command, string why)
+    /// <summary>
+    /// Builds the report and writes it to <paramref name="folder"/>, returning the file path. Takes the two
+    /// RCON capabilities it needs as delegates rather than the client itself, so the whole report can be
+    /// produced against canned answers in a test without a live Arma server.
+    /// </summary>
+    internal static async Task<string> BuildReportAsync(
+        Func<string, Task<string>> send, IObservable<string> messages, string folder, TimeSpan perfWindow)
+    {
+        var sb = new StringBuilder();
+        var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        sb.AppendLine("ATLAS diagnostic report");
+        sb.AppendLine("=======================");
+        sb.AppendLine($"Generated : {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"ATLAS     : v{(v is null ? "?" : $"{v.Major}.{v.Minor}.{v.Build}")}");
+        sb.AppendLine();
+        sb.AppendLine("This file contains server diagnostic output only — no player names, Steam IDs or");
+        sb.AppendLine("IP addresses are collected. You can read it before sending it on.");
+        sb.AppendLine();
+
+        // #monitords reports asynchronously on the message stream rather than as a command reply, so collect
+        // for a few seconds after asking. "<console>,<rcon>" seconds; 0 for the console leg keeps the server
+        // window quiet.
+        var perf = new List<string>();
+        using (messages.Subscribe(line => { lock (perf) perf.Add(line); }))
+        {
+            await ProbeAsync(sb, send, "#monitords 0,1",
+                "Server performance reporting to RCON (2.22+). Expected: periodic perf lines below.")
+                .ConfigureAwait(false);
+
+            await Task.Delay(perfWindow).ConfigureAwait(false);
+
+            sb.AppendLine($"--- lines received after #monitords ({perfWindow.TotalSeconds:0}s window) ---");
+            lock (perf)
+            {
+                if (perf.Count == 0) sb.AppendLine("(nothing received)");
+                else foreach (var l in perf.Take(40)) sb.AppendLine(l);
+            }
+            sb.AppendLine();
+
+            // Stop the reporting again so an opted-in user is not left with a chatty server forever.
+            await ProbeAsync(sb, send, "#monitords 0,0", "Stop performance reporting.").ConfigureAwait(false);
+        }
+
+        // The 2.22 replacement for "missions", and the old command, so the two can be compared.
+        await ProbeAsync(sb, send, "#mpmissions",
+            "2.22 mission list. Compare with the 'missions' output below.").ConfigureAwait(false);
+        await ProbeAsync(sb, send, "missions",
+            "Legacy mission list (documented NOT to work with a custom -mpmissions=).").ConfigureAwait(false);
+
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, $"atlas-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+        await File.WriteAllTextAsync(path, sb.ToString()).ConfigureAwait(false);
+        return path;
+    }
+
+    /// <summary>
+    /// The server reaches Running before BattlEye has finished starting its RCON listener, so the first
+    /// connect usually fails. Retry for about a minute before giving up.
+    /// </summary>
+    private static async Task<bool> ConnectWithRetriesAsync(IBattlEyeRconClient rcon, ServerProfile p)
+    {
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(attempt == 0 ? 10 : 10)).ConfigureAwait(false);
+            try
+            {
+                if (await rcon.ConnectAsync("127.0.0.1", p.RconPort, p.RconPassword).ConfigureAwait(false))
+                    return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Diagnostics: RCON connect attempt {Attempt} failed.", attempt + 1);
+            }
+        }
+        return false;
+    }
+
+    private static async Task ProbeAsync(StringBuilder sb, Func<string, Task<string>> send, string command,
+        string why)
     {
         sb.AppendLine($"--- {command} ---");
         sb.AppendLine($"({why})");
         try
         {
-            var reply = await _rcon.SendCommandAsync(command).ConfigureAwait(false);
+            var reply = await send(command).ConfigureAwait(false);
             sb.AppendLine(string.IsNullOrWhiteSpace(reply) ? "(empty reply)" : reply.TrimEnd());
         }
         catch (Exception ex)

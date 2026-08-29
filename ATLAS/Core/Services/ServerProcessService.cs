@@ -741,6 +741,15 @@ public sealed class ServerProcessService : IServerProcessService, IDisposable
     private static ServerProfile Clone(ServerProfile p) =>
         JsonSerializer.Deserialize<ServerProfile>(JsonSerializer.Serialize(p))!;
 
+    /// <summary>
+    /// Waits for a process to exit, treating "the Process object is already gone" as success.
+    /// <see cref="OnProcessExited"/> disposes the <see cref="Process"/> the moment the server exits, so a
+    /// caller still holding that reference — e.g. the confirmation wait at the end of a stop — can race the
+    /// exit handler and find the object released. <c>WaitForExitAsync</c> then throws
+    /// <see cref="InvalidOperationException"/> ("No process is associated with this object"), which is not a
+    /// failure: it means the exit we were waiting for already happened. Swallowing it here keeps a normal
+    /// stop from logging an error, and stops that noise masking genuine stop failures.
+    /// </summary>
     private static async Task<bool> WaitForExitAsync(Process proc, TimeSpan timeout, CancellationToken ct)
     {
         try
@@ -752,7 +761,14 @@ public sealed class ServerProcessService : IServerProcessService, IDisposable
         }
         catch (OperationCanceledException)
         {
-            return proc.HasExited;
+            // HasExited reads the same released state, so it can throw for the same reason.
+            // (ObjectDisposedException derives from InvalidOperationException, so this covers both.)
+            try { return proc.HasExited; }
+            catch (InvalidOperationException) { return true; }
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
         }
     }
 

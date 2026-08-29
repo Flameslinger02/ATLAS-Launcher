@@ -2,6 +2,28 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.10] — 2026-08-29
+
+### Fixed
+- **"Error while stopping the server" on every restart.** Each scheduled restart logged an alarming error
+  even though the restart worked — ATLAS was checking on the server process a moment after it had already
+  gone. The stop is now reported correctly, so a real problem stopping the server is no longer buried in
+  identical noise.
+- **"Help the developer" never produced a report.** The diagnostics were waiting for an RCON connection that
+  only exists after you click Connect, which never happens on a server left running on its own, so the Logs
+  folder stayed empty with no explanation. ATLAS now makes its own short-lived connection (retrying while
+  BattlEye finishes starting up), and if it still can't run it writes the reason to the ATLAS log instead of
+  failing silently. Turning the setting on now also produces a report from the server that is already
+  running, rather than waiting for the next restart.
+
+### Added
+- **RCON now connects automatically** whenever a BattlEye-enabled server is running, so the player list,
+  bans and quick actions are ready without pressing Connect first.
+
+### Changed
+- **Settings checkboxes save the moment you click them** — no need to press Save afterwards. Typed and
+  numeric fields still wait for Save, so a half-typed value is never stored.
+
 ## [0.4.9] — 2026-07-30
 
 ### Added

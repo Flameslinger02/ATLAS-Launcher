@@ -26,6 +26,7 @@ public partial class SettingsViewModel : BaseViewModel
     private readonly IThemeService _theme;
     private readonly ISteamCmdService _steam;
     private readonly IArmaInstallLocator _arma;
+    private readonly IDiagnosticsProbeService _diagnostics;
     private readonly AtlasDatabase _db;
     private readonly LoggingLevelSwitch _levelSwitch;
 
@@ -85,8 +86,9 @@ public partial class SettingsViewModel : BaseViewModel
 
     public SettingsViewModel(ISettingsService settings, ISecretProtector secrets, IDialogService dialogs,
         IUpdateService updates, IThemeService theme, ISteamCmdService steam, IArmaInstallLocator arma,
-        AtlasDatabase db, LoggingLevelSwitch levelSwitch)
+        AtlasDatabase db, LoggingLevelSwitch levelSwitch, IDiagnosticsProbeService diagnostics)
     {
+        _diagnostics = diagnostics;
         _settings = settings;
         _secrets = secrets;
         _dialogs = dialogs;
@@ -105,7 +107,61 @@ public partial class SettingsViewModel : BaseViewModel
         SeedFromSettings();
     }
 
+    /// <summary>
+    /// True while <see cref="SeedFromSettings"/> is populating the view model, so the auto-saving toggles
+    /// below don't each fire a save (and re-apply the theme) just from being loaded.
+    /// </summary>
+    private bool _seeding;
+
+    /// <summary>
+    /// Persists a single toggle the moment it is clicked. Toggles read as actions, so requiring a separate
+    /// Save press silently loses them; typed fields still wait for Save because they need a commit point.
+    /// Deliberately writes ONLY its own field and saves — routing through <see cref="ApplyAndSaveAsync"/>
+    /// would also flush half-typed text boxes.
+    /// </summary>
+    private void PersistToggle(Action<Core.Models.AppSettings> apply)
+    {
+        if (_seeding) return;
+        apply(_settings.Settings);
+        _ = SaveToggleAsync();
+    }
+
+    private async Task SaveToggleAsync()
+    {
+        try { await _settings.SaveAsync(); }
+        catch (Exception ex) { Log.Warning(ex, "Could not auto-save a settings toggle."); }
+    }
+
+    partial void OnRememberSteamCredentialsChanged(bool value) =>
+        PersistToggle(s => s.RememberSteamCredentials = value);
+
+    partial void OnAutoStartServerOnLaunchChanged(bool value) =>
+        PersistToggle(s => s.AutoStartServerOnLaunch = value);
+
+    partial void OnMinimizeToTrayChanged(bool value) =>
+        PersistToggle(s => s.MinimizeToTray = value);
+
+    partial void OnCheckUpdatesOnStartupChanged(bool value) =>
+        PersistToggle(s => s.CheckUpdatesOnStartup = value);
+
+    partial void OnHelpDeveloperDiagnosticsChanged(bool value)
+    {
+        PersistToggle(s => s.HelpDeveloperDiagnostics = value);
+        // Switching it on should produce a report from the server that is already running, rather than
+        // making the user wait for the next restart.
+        if (value && !_seeding) _diagnostics.RequestRun();
+    }
+
+    // NOTE: WipeAllData is deliberately absent — it is transient danger-zone UI state, not a setting.
+
     private void SeedFromSettings()
+    {
+        _seeding = true;
+        try { SeedFromSettingsCore(); }
+        finally { _seeding = false; }
+    }
+
+    private void SeedFromSettingsCore()
     {
         var s = _settings.Settings;
         SteamCmdPath = s.SteamCmdPath;
@@ -146,10 +202,13 @@ public partial class SettingsViewModel : BaseViewModel
     // ----- Theme: apply + persist immediately for instant feedback -----
     partial void OnIsLightThemeChanged(bool value)
     {
+        // Skip while seeding: App startup has already applied the saved theme, so re-applying and re-saving
+        // it just from loading the page is wasted work.
+        if (_seeding) return;
         var theme = value ? ThemeService.Light : ThemeService.Dark;
         _theme.Apply(theme);
         _settings.Settings.Theme = theme;
-        _ = _settings.SaveAsync();
+        _ = SaveToggleAsync();
     }
 
     // ----------------------------------------------------------------- SteamCMD
