@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using Atlas.Core.Models;
 using Serilog;
 
@@ -108,9 +109,11 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
             }
 
             var path = await BuildReportAsync(cmd => rcon.SendCommandAsync(cmd), rcon.MessageReceived,
-                AppConstants.LogsDirectory, TimeSpan.FromSeconds(8)).ConfigureAwait(false);
+                AppConstants.LogsDirectory, TimeSpan.FromSeconds(8),
+                _settings.Settings.DiagnosticsRawMode).ConfigureAwait(false);
 
-            Log.Information("Diagnostics: wrote developer report to {Path}.", path);
+            Log.Information("Diagnostics: wrote developer report to {Path}{Raw}.", path,
+                _settings.Settings.DiagnosticsRawMode ? " (raw mode)" : string.Empty);
         }
         catch (Exception ex)
         {
@@ -124,8 +127,14 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
     /// RCON capabilities it needs as delegates rather than the client itself, so the whole report can be
     /// produced against canned answers in a test without a live Arma server.
     /// </summary>
-    internal static async Task<string> BuildReportAsync(
-        Func<string, Task<string>> send, IObservable<string> messages, string folder, TimeSpan perfWindow)
+    /// <param name="rawMode">
+    /// False (default): each probe keeps only lines matching its own expected output; everything else is
+    /// discarded, and any address/GUID/Steam ID surviving in a kept line is masked. True: every line received
+    /// during each probe's window is kept, unfiltered and unmasked — the user opted into this explicitly in
+    /// Settings, understanding it can include player names, GUIDs and IP addresses.
+    /// </param>
+    internal static async Task<string> BuildReportAsync(Func<string, Task<string>> send,
+        IObservable<string> messages, string folder, TimeSpan perfWindow, bool rawMode = false)
     {
         var sb = new StringBuilder();
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
@@ -134,45 +143,67 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
         sb.AppendLine($"Generated : {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine($"ATLAS     : v{(v is null ? "?" : $"{v.Major}.{v.Minor}.{v.Build}")}");
         sb.AppendLine();
-        sb.AppendLine("Server diagnostic output only. Player connect/disconnect messages are dropped, and any");
-        sb.AppendLine("IP address, BattlEye GUID or Steam ID in the remaining lines is masked before it is");
-        sb.AppendLine("written here. You can read the whole file before sending it on.");
+        if (rawMode)
+        {
+            sb.AppendLine("RAW MODE — you turned on \"Send raw, unfiltered data\" in Settings. Every line the");
+            sb.AppendLine("server sent back during each probe below is included as-is, with NO filtering or");
+            sb.AppendLine("masking. This can include player names, BattlEye GUIDs and IP addresses. Only send");
+            sb.AppendLine("this file to someone you actually know and trust with that data.");
+        }
+        else
+        {
+            sb.AppendLine("Server diagnostic output only. Each probe below keeps ONLY lines that match its own");
+            sb.AppendLine("expected output (e.g. 'Server load:' lines for a performance probe) — anything else");
+            sb.AppendLine("the server said during the listening window (admin logins, chat, other notices, no");
+            sb.AppendLine("matter what they contain) is discarded, not just masked. Any IP address, BattlEye");
+            sb.AppendLine("GUID or Steam ID that still turns up in a kept line is masked too. You can read the");
+            sb.AppendLine("whole file before sending it on.");
+        }
         sb.AppendLine();
 
         // Several of these are "#" SERVER commands, which answer asynchronously on the message stream rather
         // than as a command reply — the v0.4.10 report lost #mpmissions entirely by only subscribing around
         // the #monitords call. Subscribe once for the whole run and collect per probe instead.
+        //
+        // v0.4.11 filtered by BLACKLISTING known player-event line shapes ("Player #", "connected", ...) and
+        // masking the rest. A real report then leaked an admin login line (no blacklisted word in it) and a
+        // BattlEye "<name> uses modified data file" line (a real player name, no blacklisted word either) —
+        // proof a blacklist can never anticipate every message shape BattlEye can emit. Flipped to an
+        // ALLOW-list instead: every probe below only keeps lines matching ITS OWN expected output; anything
+        // else is discarded regardless of content.
+        // Raw mode keeps everything, unmasked — the user explicitly opted into that in Settings. Filtered
+        // mode (default) masks what's kept and the per-probe allow-lists below decide what's kept at all.
+        Func<string, bool> keepAll = _ => true;
         var inbox = new List<string>();
-        var suppressed = 0;
+        var discarded = 0;
         using (messages.Subscribe(line =>
         {
-            lock (inbox)
-            {
-                if (IsPlayerEvent(line)) { suppressed++; return; }
-                inbox.Add(Redact(line));
-            }
+            lock (inbox) { inbox.Add(rawMode ? line : Redact(line)); }
         }))
         {
             // "<console>,<rcon>" seconds; 0 for the console leg keeps the server window quiet.
-            await ProbeAsync(sb, send, inbox, "#monitords 0,1", perfWindow,
-                "Server performance reporting to RCON (2.22+). Expected: periodic 'Server load:' lines.")
-                .ConfigureAwait(false);
+            discarded += await ProbeAsync(sb, send, inbox, "#monitords 0,1", perfWindow,
+                "Server performance reporting to RCON (2.22+). Expected: periodic 'Server load:' lines.",
+                rawMode ? keepAll : IsMonitorLine).ConfigureAwait(false);
 
-            // Stop the reporting again so an opted-in user is not left with a chatty server forever.
-            await ProbeAsync(sb, send, inbox, "#monitords 0,0", TimeSpan.FromSeconds(1),
-                "Stop performance reporting.").ConfigureAwait(false);
+            // Stop the reporting again so an opted-in user is not left with a chatty server forever. Nothing
+            // relevant is ever expected back from this one in filtered mode.
+            discarded += await ProbeAsync(sb, send, inbox, "#monitords 0,0", TimeSpan.FromSeconds(1),
+                "Stop performance reporting.", rawMode ? keepAll : (_ => false)).ConfigureAwait(false);
 
             // The 2.22 replacement for "missions", and the old command, so the two can be compared.
-            await ProbeAsync(sb, send, inbox, "#mpmissions", TimeSpan.FromSeconds(3),
-                "2.22 mission list. Compare with the 'missions' output below.").ConfigureAwait(false);
-            await ProbeAsync(sb, send, inbox, "missions", TimeSpan.FromSeconds(3),
-                "Legacy mission list (documented NOT to work with a custom -mpmissions=).")
-                .ConfigureAwait(false);
+            discarded += await ProbeAsync(sb, send, inbox, "#mpmissions", TimeSpan.FromSeconds(3),
+                "2.22 mission list. Compare with the 'missions' output below.",
+                rawMode ? keepAll : IsMissionListLine).ConfigureAwait(false);
+            discarded += await ProbeAsync(sb, send, inbox, "missions", TimeSpan.FromSeconds(3),
+                "Legacy mission list (documented NOT to work with a custom -mpmissions=).",
+                rawMode ? keepAll : IsMissionListLine).ConfigureAwait(false);
         }
 
-        if (suppressed > 0)
+        if (!rawMode && discarded > 0)
         {
-            sb.AppendLine($"({suppressed} player connect/disconnect message(s) were dropped from this report.)");
+            sb.AppendLine($"({discarded} line(s) outside each probe's expected output were discarded from " +
+                          "this report — including anything about a specific player or admin.)");
             sb.AppendLine();
         }
 
@@ -207,10 +238,12 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
     /// <summary>
     /// Runs one probe: sends the command, records its synchronous reply, then waits <paramref name="window"/>
     /// for anything the server pushes back on the message stream (how the "#" server commands actually
-    /// answer) and records that too.
+    /// answer). Of what arrives in that window, only lines matching <paramref name="isExpected"/> — this
+    /// probe's own expected output shape — are written to the report; everything else is discarded outright,
+    /// regardless of what it says. Returns how many lines were discarded, so the caller can disclose a total.
     /// </summary>
-    private static async Task ProbeAsync(StringBuilder sb, Func<string, Task<string>> send, List<string> inbox,
-        string command, TimeSpan window, string why)
+    private static async Task<int> ProbeAsync(StringBuilder sb, Func<string, Task<string>> send,
+        List<string> inbox, string command, TimeSpan window, string why, Func<string, bool> isExpected)
     {
         lock (inbox) inbox.Clear();
 
@@ -228,26 +261,33 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
 
         await Task.Delay(window).ConfigureAwait(false);
 
+        int discarded;
         lock (inbox)
         {
+            var kept = inbox.Where(isExpected).ToList();
+            discarded = inbox.Count - kept.Count;
             sb.AppendLine($"async output ({window.TotalSeconds:0}s window):");
-            if (inbox.Count == 0) sb.AppendLine("  (nothing received)");
-            else foreach (var l in inbox.Take(40)) sb.AppendLine("  " + l);
+            if (kept.Count == 0) sb.AppendLine("  (nothing received)");
+            else foreach (var l in kept.Take(40)) sb.AppendLine("  " + l);
         }
         sb.AppendLine();
+        return discarded;
     }
 
+    /// <summary>The confirmed "#monitords" performance line shape (see docs/arma-2.22-support-plan.md).</summary>
+    private static bool IsMonitorLine(string line) =>
+        line.StartsWith("Server load:", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// True for BattlEye messages about a specific player. These carry names, GUIDs and real IP addresses,
-    /// and this report is written to be shared, so they are dropped entirely rather than masked.
+    /// The confirmed "missions" / "#mpmissions" output shape: a "Missions on server" header line, followed by
+    /// bare mission identifiers — always "author.map[.pbo]" (e.g. "CodeNamedDom.AlFallujah" or
+    /// "CodeNamedDom.AlFallujah.pbo"), so at least one dot is required. Deliberately narrow: a line with
+    /// spaces (chat, admin notices, BattlEye warnings) never matches, and neither does a stray single word
+    /// with no dot, however either is worded.
     /// </summary>
-    private static bool IsPlayerEvent(string line) =>
-        line.Contains("Player #", StringComparison.OrdinalIgnoreCase)
-        || line.Contains("GUID", StringComparison.OrdinalIgnoreCase)
-        || line.Contains("connected", StringComparison.OrdinalIgnoreCase)
-        || line.Contains("disconnected", StringComparison.OrdinalIgnoreCase)
-        || line.Contains("kicked", StringComparison.OrdinalIgnoreCase)
-        || line.Contains("banned", StringComparison.OrdinalIgnoreCase);
+    private static bool IsMissionListLine(string line) =>
+        line.StartsWith("Missions on server", StringComparison.OrdinalIgnoreCase)
+        || Regex.IsMatch(line, @"^[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)+$");
 
     /// <summary>Masks anything identifying that survives in a line we do keep.</summary>
     private static string Redact(string line)

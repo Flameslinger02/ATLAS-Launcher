@@ -50,6 +50,7 @@ public partial class SettingsViewModel : BaseViewModel
 
     // ----- Diagnostics -----
     [ObservableProperty] private bool _helpDeveloperDiagnostics;
+    [ObservableProperty] private bool _diagnosticsRawMode;
     [ObservableProperty] private string _gitHubOwner = string.Empty;
     [ObservableProperty] private string _gitHubRepo = string.Empty;
     [ObservableProperty] private string _lastUpdateText = "Never checked.";
@@ -152,6 +153,11 @@ public partial class SettingsViewModel : BaseViewModel
         if (value && !_seeding) _diagnostics.RequestRun();
     }
 
+    // Default OFF = filtered/safe (allow-list + masking). ON sends the raw, unfiltered RCON stream — only
+    // meant for a user who personally knows and trusts whoever receives the report.
+    partial void OnDiagnosticsRawModeChanged(bool value) =>
+        PersistToggle(s => s.DiagnosticsRawMode = value);
+
     // NOTE: WipeAllData is deliberately absent — it is transient danger-zone UI state, not a setting.
 
     private void SeedFromSettings()
@@ -178,6 +184,7 @@ public partial class SettingsViewModel : BaseViewModel
         CheckUpdatesOnStartup = s.CheckUpdatesOnStartup;
         UpdateCheckIntervalMinutes = s.UpdateCheckIntervalMinutes;
         HelpDeveloperDiagnostics = s.HelpDeveloperDiagnostics;
+        DiagnosticsRawMode = s.DiagnosticsRawMode;
         GitHubOwner = s.GitHubOwner;
         GitHubRepo = s.GitHubRepo;
         LogLevel = s.LogLevel;
@@ -468,6 +475,7 @@ public partial class SettingsViewModel : BaseViewModel
         s.CheckUpdatesOnStartup = CheckUpdatesOnStartup;
         s.UpdateCheckIntervalMinutes = Math.Max(0, UpdateCheckIntervalMinutes);
         s.HelpDeveloperDiagnostics = HelpDeveloperDiagnostics;
+        s.DiagnosticsRawMode = DiagnosticsRawMode;
         s.GitHubOwner = GitHubOwner?.Trim() ?? string.Empty;
         s.GitHubRepo = GitHubRepo?.Trim() ?? string.Empty;
         s.LogLevel = LogLevel;

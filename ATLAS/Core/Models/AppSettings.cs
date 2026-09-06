@@ -50,6 +50,15 @@ public class AppSettings
     /// is uploaded anywhere — the file stays on disk until the user chooses to share it. Off by default.
     /// </summary>
     public bool HelpDeveloperDiagnostics { get; set; }
+
+    /// <summary>
+    /// Off by default (safe). When Diagnostics is on, the report normally keeps ONLY each probe's own
+    /// expected output and masks/discards everything else (see systemPatterns.md — allow-list, not
+    /// blacklist). Turning this ON sends the RAW, unfiltered RCON message-stream lines instead — including
+    /// player names, BattlEye GUIDs and IP addresses. Only meant for a user who personally knows and trusts
+    /// whoever they are sending the report to.
+    /// </summary>
+    public bool DiagnosticsRawMode { get; set; }
     public string GitHubOwner { get; set; } = AppConstants.GitHubOwner;
     public string GitHubRepo { get; set; } = AppConstants.GitHubRepo;
     public DateTime? LastUpdateCheck { get; set; }

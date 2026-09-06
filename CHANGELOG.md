@@ -2,6 +2,22 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.12] — 2026-09-06
+
+### Fixed
+- **"Help the developer" reports could still leak a player's name and admin login activity.** The v0.4.11
+  privacy fix blocked known patterns like connect/disconnect and kicks, but the very next real report showed
+  two shapes it didn't anticipate: RCON admin login lines, and a BattlEye warning that names a player with no
+  fixed keyword around it. Both got through. The report generator no longer tries to guess every way the
+  server might mention someone — each question ATLAS asks now only keeps the answer to that specific
+  question (performance numbers, mission names) and quietly drops everything else the server says during
+  that moment, whatever it contains.
+
+### Added
+- **A "Send raw, unfiltered data" option** next to Help the developer, off by default. If you personally know
+  and trust who you're sending a report to, turning it on includes everything the server said during each
+  probe as-is — useful for a closer look, at the cost of the filtering above.
+
 ## [0.4.11] — 2026-09-05
 
 ### Fixed
