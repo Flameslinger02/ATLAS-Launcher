@@ -134,39 +134,47 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
         sb.AppendLine($"Generated : {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine($"ATLAS     : v{(v is null ? "?" : $"{v.Major}.{v.Minor}.{v.Build}")}");
         sb.AppendLine();
-        sb.AppendLine("This file contains server diagnostic output only — no player names, Steam IDs or");
-        sb.AppendLine("IP addresses are collected. You can read it before sending it on.");
+        sb.AppendLine("Server diagnostic output only. Player connect/disconnect messages are dropped, and any");
+        sb.AppendLine("IP address, BattlEye GUID or Steam ID in the remaining lines is masked before it is");
+        sb.AppendLine("written here. You can read the whole file before sending it on.");
         sb.AppendLine();
 
-        // #monitords reports asynchronously on the message stream rather than as a command reply, so collect
-        // for a few seconds after asking. "<console>,<rcon>" seconds; 0 for the console leg keeps the server
-        // window quiet.
-        var perf = new List<string>();
-        using (messages.Subscribe(line => { lock (perf) perf.Add(line); }))
+        // Several of these are "#" SERVER commands, which answer asynchronously on the message stream rather
+        // than as a command reply — the v0.4.10 report lost #mpmissions entirely by only subscribing around
+        // the #monitords call. Subscribe once for the whole run and collect per probe instead.
+        var inbox = new List<string>();
+        var suppressed = 0;
+        using (messages.Subscribe(line =>
         {
-            await ProbeAsync(sb, send, "#monitords 0,1",
-                "Server performance reporting to RCON (2.22+). Expected: periodic perf lines below.")
+            lock (inbox)
+            {
+                if (IsPlayerEvent(line)) { suppressed++; return; }
+                inbox.Add(Redact(line));
+            }
+        }))
+        {
+            // "<console>,<rcon>" seconds; 0 for the console leg keeps the server window quiet.
+            await ProbeAsync(sb, send, inbox, "#monitords 0,1", perfWindow,
+                "Server performance reporting to RCON (2.22+). Expected: periodic 'Server load:' lines.")
                 .ConfigureAwait(false);
 
-            await Task.Delay(perfWindow).ConfigureAwait(false);
-
-            sb.AppendLine($"--- lines received after #monitords ({perfWindow.TotalSeconds:0}s window) ---");
-            lock (perf)
-            {
-                if (perf.Count == 0) sb.AppendLine("(nothing received)");
-                else foreach (var l in perf.Take(40)) sb.AppendLine(l);
-            }
-            sb.AppendLine();
-
             // Stop the reporting again so an opted-in user is not left with a chatty server forever.
-            await ProbeAsync(sb, send, "#monitords 0,0", "Stop performance reporting.").ConfigureAwait(false);
+            await ProbeAsync(sb, send, inbox, "#monitords 0,0", TimeSpan.FromSeconds(1),
+                "Stop performance reporting.").ConfigureAwait(false);
+
+            // The 2.22 replacement for "missions", and the old command, so the two can be compared.
+            await ProbeAsync(sb, send, inbox, "#mpmissions", TimeSpan.FromSeconds(3),
+                "2.22 mission list. Compare with the 'missions' output below.").ConfigureAwait(false);
+            await ProbeAsync(sb, send, inbox, "missions", TimeSpan.FromSeconds(3),
+                "Legacy mission list (documented NOT to work with a custom -mpmissions=).")
+                .ConfigureAwait(false);
         }
 
-        // The 2.22 replacement for "missions", and the old command, so the two can be compared.
-        await ProbeAsync(sb, send, "#mpmissions",
-            "2.22 mission list. Compare with the 'missions' output below.").ConfigureAwait(false);
-        await ProbeAsync(sb, send, "missions",
-            "Legacy mission list (documented NOT to work with a custom -mpmissions=).").ConfigureAwait(false);
+        if (suppressed > 0)
+        {
+            sb.AppendLine($"({suppressed} player connect/disconnect message(s) were dropped from this report.)");
+            sb.AppendLine();
+        }
 
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, $"atlas-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
@@ -196,21 +204,59 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
         return false;
     }
 
-    private static async Task ProbeAsync(StringBuilder sb, Func<string, Task<string>> send, string command,
-        string why)
+    /// <summary>
+    /// Runs one probe: sends the command, records its synchronous reply, then waits <paramref name="window"/>
+    /// for anything the server pushes back on the message stream (how the "#" server commands actually
+    /// answer) and records that too.
+    /// </summary>
+    private static async Task ProbeAsync(StringBuilder sb, Func<string, Task<string>> send, List<string> inbox,
+        string command, TimeSpan window, string why)
     {
+        lock (inbox) inbox.Clear();
+
         sb.AppendLine($"--- {command} ---");
         sb.AppendLine($"({why})");
         try
         {
             var reply = await send(command).ConfigureAwait(false);
-            sb.AppendLine(string.IsNullOrWhiteSpace(reply) ? "(empty reply)" : reply.TrimEnd());
+            sb.AppendLine($"reply: {(string.IsNullOrWhiteSpace(reply) ? "(empty)" : reply.TrimEnd())}");
         }
         catch (Exception ex)
         {
-            sb.AppendLine($"(command failed: {ex.Message})");
+            sb.AppendLine($"reply: (command failed: {ex.Message})");
+        }
+
+        await Task.Delay(window).ConfigureAwait(false);
+
+        lock (inbox)
+        {
+            sb.AppendLine($"async output ({window.TotalSeconds:0}s window):");
+            if (inbox.Count == 0) sb.AppendLine("  (nothing received)");
+            else foreach (var l in inbox.Take(40)) sb.AppendLine("  " + l);
         }
         sb.AppendLine();
+    }
+
+    /// <summary>
+    /// True for BattlEye messages about a specific player. These carry names, GUIDs and real IP addresses,
+    /// and this report is written to be shared, so they are dropped entirely rather than masked.
+    /// </summary>
+    private static bool IsPlayerEvent(string line) =>
+        line.Contains("Player #", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("GUID", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("connected", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("disconnected", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("kicked", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("banned", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Masks anything identifying that survives in a line we do keep.</summary>
+    private static string Redact(string line)
+    {
+        line = System.Text.RegularExpressions.Regex.Replace(
+            line, @"\b\d{1,3}(?:\.\d{1,3}){3}\b(?::\d+)?", "<address>");
+        line = System.Text.RegularExpressions.Regex.Replace(line, @"\b[0-9a-fA-F]{32}\b", "<guid>");
+        line = System.Text.RegularExpressions.Regex.Replace(line, @"\b7656\d{13}\b", "<steamid>");
+        return line;
     }
 
     public void Dispose()

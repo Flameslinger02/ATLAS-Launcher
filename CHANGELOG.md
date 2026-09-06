@@ -2,6 +2,20 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.11] — 2026-09-05
+
+### Fixed
+- **"Help the developer" diagnostics could leak RCON chat while an admin was connected.** The report's
+  8-second listening window recorded the raw BattlEye message stream, including admin-login lines, even
+  though the report's own header promised no player names, GUIDs, or IP addresses. It only looked clean
+  before because the test server had no one connected. Player/admin connect, disconnect, kick, and ban
+  lines are now dropped entirely (with a count of how many were removed), and any IP address, BattlEye
+  GUID, or Steam ID left in the remaining lines is masked before the report is written.
+- **`#mpmissions` always came back empty in the report.** Like `#monitords`, it's a "#" server command that
+  answers on the async message stream rather than as a direct reply — the report was only listening around
+  the `#monitords` call, so `#mpmissions`'s real answer was discarded before this fix. Each probe now keeps
+  its own listening window, so both mission-list commands are captured for comparison.
+
 ## [0.4.10] — 2026-08-29
 
 ### Fixed
