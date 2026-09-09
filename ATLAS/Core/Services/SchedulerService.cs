@@ -63,7 +63,11 @@ public sealed class SchedulerService : ISchedulerService, IHostedService, IDispo
             {
                 var tasks = await GetTasksForProfileAsync(p.Id).ConfigureAwait(false);
                 foreach (var t in tasks.Where(t => t.IsEnabled))
-                    await PersistNextRunAsync(t.Id, GetNextRunTime(t.CronExpression)).ConfigureAwait(false);
+                {
+                    var next = GetNextRunTime(t.CronExpression);
+                    Log.Debug("Scheduler startup recompute: task '{Name}' next run at {Next}.", t.Name, next);
+                    await PersistNextRunAsync(t.Id, next).ConfigureAwait(false);
+                }
             }
         }
         catch (Exception ex) { Log.Error(ex, "Scheduler startup recompute failed."); }
@@ -113,6 +117,7 @@ public sealed class SchedulerService : ISchedulerService, IHostedService, IDispo
                     if (!task.IsEnabled || task.NextRunAt is not { } next || next > now) continue;
                     if (!TryClaim(task.Id)) continue;   // already running
 
+                    Log.Debug("Scheduler: task '{Name}' due at {Due}; starting run.", task.Name, next);
                     // Advance the schedule up front so the UI shows the next slot, not now+countdown.
                     await PersistNextRunAsync(task.Id, GetNextRunTime(task.CronExpression)).ConfigureAwait(false);
                     StartTracked(task, profile, ct);
@@ -134,6 +139,7 @@ public sealed class SchedulerService : ISchedulerService, IHostedService, IDispo
         if (profile is null) return;
         if (!TryClaim(task.Id)) return;
 
+        Log.Debug("Manual trigger requested for task '{Name}'.", task.Name);
         // Advance the schedule for enabled tasks so the poll loop doesn't re-fire a still-past NextRunAt
         // right after this manual run (a disabled task is left un-armed).
         if (task.IsEnabled)
@@ -149,6 +155,7 @@ public sealed class SchedulerService : ISchedulerService, IHostedService, IDispo
         // GetNextOccurrence is exclusive of 'from', so passing the current NextRunAt yields the FOLLOWING one.
         var from = task.NextRunAt ?? DateTime.UtcNow;
         var next = TryParse(task.CronExpression)?.GetNextOccurrence(from, TimeZoneInfo.Local);
+        Log.Debug("Skip-next: task '{Name}' next run advanced to {Next}.", task.Name, next);
         await PersistNextRunAsync(id, next).ConfigureAwait(false);
         RaiseChanged();
     }
@@ -379,6 +386,7 @@ public sealed class SchedulerService : ISchedulerService, IHostedService, IDispo
             task.Id = Convert.ToInt32(await cmd.ExecuteScalarAsync().ConfigureAwait(false));
         }
         finally { _db.WriteLock.Release(); }
+        Log.Debug("Created scheduled task '{Name}' (id {Id}).", task.Name, task.Id);
         RaiseChanged();
         return task;
     }
@@ -402,6 +410,7 @@ public sealed class SchedulerService : ISchedulerService, IHostedService, IDispo
             await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
         }
         finally { _db.WriteLock.Release(); }
+        Log.Debug("Updated scheduled task '{Name}' (id {Id}).", task.Name, task.Id);
         RaiseChanged();
     }
 
@@ -417,6 +426,7 @@ public sealed class SchedulerService : ISchedulerService, IHostedService, IDispo
             await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
         }
         finally { _db.WriteLock.Release(); }
+        Log.Debug("Deleted scheduled task {Id}.", id);
         RaiseChanged();
     }
 
@@ -433,7 +443,9 @@ public sealed class SchedulerService : ISchedulerService, IHostedService, IDispo
             IsEnabled = false,           // clones start disabled so they don't fire unexpectedly
             PayloadJson = src.PayloadJson,
         };
-        return await CreateTaskAsync(copy).ConfigureAwait(false);
+        var created = await CreateTaskAsync(copy).ConfigureAwait(false);
+        Log.Debug("Cloned scheduled task {SourceId} -> '{Name}' (id {Id}).", id, created.Name, created.Id);
+        return created;
     }
 
     public Task EnableTaskAsync(int id) => SetEnabledAsync(id, true);
@@ -444,6 +456,7 @@ public sealed class SchedulerService : ISchedulerService, IHostedService, IDispo
         var task = await GetByIdAsync(id).ConfigureAwait(false);
         if (task is null) return;
         task.IsEnabled = enabled;
+        Log.Debug("Scheduled task '{Name}' (id {Id}) {State}.", task.Name, id, enabled ? "enabled" : "disabled");
         await UpdateTaskAsync(task).ConfigureAwait(false);
     }
 

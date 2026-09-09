@@ -190,6 +190,7 @@ public sealed class SteamCmdService : ISteamCmdService
 
         Log.Information("Downloading {Count} Workshop item(s) (app {AppId}) into {Path}.",
             ids.Count, AppConstants.Arma3WorkshopAppId, stagingPath);
+        Log.Debug("Workshop item(s) in this batch: {Ids}", string.Join(", ", ids));
         await RunSteamCmdAsync(args, sink, ct, steamGuardProvider).ConfigureAwait(false);
         if (loginRequired) throw new SteamLoginRequiredException();
     }
@@ -199,8 +200,15 @@ public sealed class SteamCmdService : ISteamCmdService
     public async Task<bool> IsModUpToDateAsync(ArmaModEntry mod, string stagingPath)
     {
         var info = await GetWorkshopModInfoAsync(mod.WorkshopId).ConfigureAwait(false);
-        if (info is null) return true; // cannot determine — assume up to date
-        return mod.LastUpdated >= info.TimeUpdated;
+        if (info is null)
+        {
+            Log.Debug("Staleness check for {Id} inconclusive (no metadata) — assuming up to date.", mod.WorkshopId);
+            return true; // cannot determine — assume up to date
+        }
+        var upToDate = mod.LastUpdated >= info.TimeUpdated;
+        Log.Debug("Staleness check for {Id}: local={Local:u}, remote={Remote:u} → {Result}.",
+            mod.WorkshopId, mod.LastUpdated, info.TimeUpdated, upToDate ? "up to date" : "outdated");
+        return upToDate;
     }
 
     // ------------------------------------------------------------------ credentials
@@ -364,6 +372,8 @@ public sealed class SteamCmdService : ISteamCmdService
             if (item.TryGetProperty("time_updated", out var timeEl) && timeEl.ValueKind == JsonValueKind.Number)
                 info.TimeUpdated = DateTimeOffset.FromUnixTimeSeconds(timeEl.GetInt64()).UtcDateTime;
 
+            Log.Debug("Workshop metadata for {Id}: title={Title}, timeUpdated={TimeUpdated:u}, size={Size}.",
+                workshopId, info.Title, info.TimeUpdated, info.FileSize);
             return info;
         }
         catch (OperationCanceledException)
@@ -603,6 +613,7 @@ public sealed class SteamCmdService : ISteamCmdService
             // 5-character alphanumeric line is the two-factor code format — never forward it to the
             // progress stream (a caller may persist progress). See the remarks on ISteamCmdService.
             if (IsLikelySteamGuardCode(text)) { progress.Report("[redacted Steam Guard code]"); return; }
+            Log.Verbose("SteamCMD stdout: {Line}", text);
             progress.Report(text);
         }
 
@@ -627,7 +638,11 @@ public sealed class SteamCmdService : ISteamCmdService
             string? line;
             while ((line = await proc.StandardError.ReadLineAsync(ct).ConfigureAwait(false)) is not null)
             {
-                if (!string.IsNullOrWhiteSpace(line)) progress.Report(line);
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    Log.Verbose("SteamCMD stderr: {Line}", line);
+                    progress.Report(line);
+                }
             }
         }
         catch (OperationCanceledException)

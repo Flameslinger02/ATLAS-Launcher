@@ -64,9 +64,15 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         var cfg = Config;
-        if (!cfg.IsEnabled || string.IsNullOrWhiteSpace(cfg.TokenEncrypted)) return;
+        if (!cfg.IsEnabled || string.IsNullOrWhiteSpace(cfg.TokenEncrypted))
+        {
+            Log.Debug("Discord bot auto-start skipped (enabled={Enabled}, tokenSaved={TokenSaved}).",
+                cfg.IsEnabled, !string.IsNullOrWhiteSpace(cfg.TokenEncrypted));
+            return;
+        }
         var token = _secrets.Decrypt(cfg.TokenEncrypted);
         if (string.IsNullOrWhiteSpace(token)) { Log.Warning("Discord bot enabled but the token could not be decrypted."); return; }
+        Log.Debug("Discord bot auto-start proceeding.");
         try { await StartBotAsync(token, cancellationToken).ConfigureAwait(false); }
         catch (Exception ex) { Log.Error(ex, "Discord bot auto-start failed."); }
     }
@@ -80,6 +86,7 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
         await _connectGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            Log.Debug("StartBotAsync: stopping any existing connection before (re)connecting.");
             await StopBotCoreAsync().ConfigureAwait(false);
             _commandsRegistered = false;
             await StartBotCoreAsync(token).ConfigureAwait(false);
@@ -137,6 +144,7 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
         DiscordSocketClient? client;
         InteractionService? interactions;
         lock (_gate) { client = _client; _client = null; interactions = _interactions; _interactions = null; }
+        Log.Debug("StopBotCoreAsync: client present={HasClient}.", client is not null);
         if (interactions is not null) { try { interactions.Dispose(); } catch { /* ignore */ } }
         if (client is not null)
         {
@@ -165,6 +173,10 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
         {
             try { await ReRegisterCommandsAsync().ConfigureAwait(false); _commandsRegistered = true; }
             catch (Exception ex) { Log.Error(ex, "Slash-command registration failed."); }
+        }
+        else
+        {
+            Log.Debug("OnReady: commands already registered for this connection; skipping re-registration.");
         }
         try { await UpdateStatusMessageAsync().ConfigureAwait(false); } catch { /* best effort */ }
         Log.Information("Discord bot online.");
@@ -204,9 +216,15 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
 
         var guildId = Config.PrimaryGuildId;
         if (guildId is { } gid && gid != 0)
+        {
+            Log.Debug("Registering slash commands to guild {GuildId}.", gid);
             await interactions.RegisterCommandsToGuildAsync(gid).ConfigureAwait(false);   // instant in one guild
+        }
         else
+        {
+            Log.Debug("Registering slash commands globally (no primary guild set).");
             await interactions.RegisterCommandsGloballyAsync().ConfigureAwait(false);      // ~1h propagation
+        }
     }
 
     public Task<IReadOnlyList<(ulong Id, string Name)>> GetGuildsAsync()
@@ -215,6 +233,7 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
         lock (_gate) client = _client;
         IReadOnlyList<(ulong, string)> guilds = client?.Guilds.Select(g => (g.Id, g.Name)).ToList()
                                                 ?? new List<(ulong, string)>();
+        Log.Debug("GetGuildsAsync resolved {Count} guild(s).", guilds.Count);
         return Task.FromResult(guilds);
     }
 
@@ -229,6 +248,7 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
         {
             var prev = _lastServerState;
             _lastServerState = s;
+            Log.Debug("Discord OnServerStateAsync: {Prev} -> {New}.", prev, s);
             if (BotState != DiscordBotState.Online) return;
             var profile = _profiles.ActiveProfile;
             if (s == ServerState.Running && prev is not ServerState.Running)
@@ -260,12 +280,21 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
 
             if (_playerBaseline)
             {
+                var joined = current.Count(kv => !_lastPlayers.ContainsKey(kv.Key));
+                var left = _lastPlayers.Count(kv => !current.ContainsKey(kv.Key));
+                if (joined > 0 || left > 0)
+                    Log.Debug("Discord OnPlayersUpdatedAsync: {Joined} joined, {Left} left (notifyJoin={NotifyJoin}, notifyLeave={NotifyLeave}).",
+                        joined, left, cfg.NotifyPlayerJoin, cfg.NotifyPlayerLeave);
                 if (cfg.NotifyPlayerJoin)
                     foreach (var (_, name) in current.Where(kv => !_lastPlayers.ContainsKey(kv.Key)))
                         await PostPlayerLogAsync(Embed("➕ Player Joined").WithDescription(name).Build());
                 if (cfg.NotifyPlayerLeave)
                     foreach (var (_, name) in _lastPlayers.Where(kv => !current.ContainsKey(kv.Key)))
                         await PostPlayerLogAsync(Embed("➖ Player Left").WithDescription(name).Build());
+            }
+            else
+            {
+                Log.Debug("Discord OnPlayersUpdatedAsync: establishing player baseline ({Count} player(s)).", current.Count);
             }
             _lastPlayers.Clear();
             foreach (var (g, n) in current) _lastPlayers[g] = n;
@@ -296,8 +325,17 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
         DiscordSocketClient? client;
         lock (_gate) client = _client;
         var cfg = Config;
-        if (client is null || cfg.StatusChannelId == 0) return;
-        if (client.GetChannel(cfg.StatusChannelId) is not IMessageChannel channel) return;
+        if (client is null || cfg.StatusChannelId == 0)
+        {
+            Log.Debug("UpdateStatusMessageCoreAsync skipped (client null={ClientNull}, statusChannelId={ChannelId}).",
+                client is null, cfg.StatusChannelId);
+            return;
+        }
+        if (client.GetChannel(cfg.StatusChannelId) is not IMessageChannel channel)
+        {
+            Log.Debug("UpdateStatusMessageCoreAsync: status channel {ChannelId} not found or not a message channel.", cfg.StatusChannelId);
+            return;
+        }
 
         var profile = _profiles.ActiveProfile;
         var (cpu, mem) = _server.GetResourceUsage();
@@ -316,11 +354,13 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
                 await channel.GetMessageAsync(msgId).ConfigureAwait(false) is IUserMessage existing)
             {
                 await existing.ModifyAsync(m => m.Embed = embed).ConfigureAwait(false);
+                Log.Debug("Discord status message {MessageId} updated in place.", msgId);
                 return;
             }
             var posted = await channel.SendMessageAsync(embed: embed).ConfigureAwait(false);
             cfg.StatusMessageId = posted.Id;
             await _settings.SaveAsync().ConfigureAwait(false);
+            Log.Debug("Discord status message posted as new message {MessageId}.", posted.Id);
         }
         catch (Exception ex) { Log.Debug(ex, "Discord status-message update failed."); }
     }
@@ -329,10 +369,20 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
     {
         DiscordSocketClient? client;
         lock (_gate) client = _client;
-        if (client is null || Config.StatusChannelId == 0) return false;
-        if (client.GetChannel(Config.StatusChannelId) is not IMessageChannel channel) return false;
+        if (client is null || Config.StatusChannelId == 0)
+        {
+            Log.Debug("SendTestEmbedAsync: cannot send (client null={ClientNull}, statusChannelId={ChannelId}).",
+                client is null, Config.StatusChannelId);
+            return false;
+        }
+        if (client.GetChannel(Config.StatusChannelId) is not IMessageChannel channel)
+        {
+            Log.Debug("SendTestEmbedAsync: status channel {ChannelId} not found or not a message channel.", Config.StatusChannelId);
+            return false;
+        }
         await channel.SendMessageAsync(embed: Embed("✅ ATLAS Test")
             .WithDescription("The Discord bot can post to this channel.").Build()).ConfigureAwait(false);
+        Log.Debug("Test embed sent to channel {ChannelId}.", Config.StatusChannelId);
         return true;
     }
 
@@ -364,6 +414,7 @@ public sealed class DiscordBotService : IDiscordBotService, IHostedService, IDis
 
     private void SetState(DiscordBotState s)
     {
+        Log.Debug("Discord bot state -> {State}.", s);
         try { _state.OnNext(s); } catch (ObjectDisposedException) { /* disposed */ }
     }
 

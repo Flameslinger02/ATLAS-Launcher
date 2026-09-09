@@ -44,11 +44,13 @@ public sealed class ProfileService : IProfileService
             await using var reader = await cmd.ExecuteReaderAsync();
             while (await reader.ReadAsync()) ids.Add(reader.GetInt32(0));
         }
+        Log.Debug("GetAllProfilesAsync: {Count} profile id(s) found.", ids.Count);
 
         foreach (var id in ids)
         {
             var profile = await LoadFullAsync(conn, id);
             if (profile is not null) result.Add(profile);
+            else Log.Warning("Profile Id {Id} was listed but could not be loaded; skipped.", id);
         }
         return result;
     }
@@ -56,7 +58,9 @@ public sealed class ProfileService : IProfileService
     public async Task<ServerProfile?> GetProfileByIdAsync(int id)
     {
         await using var conn = _db.CreateOpenConnection();
-        return await LoadFullAsync(conn, id);
+        var profile = await LoadFullAsync(conn, id);
+        Log.Debug("GetProfileByIdAsync({Id}): {Result}.", id, profile is not null ? "found" : "not found");
+        return profile;
     }
 
     public async Task<ServerProfile?> GetDefaultProfileAsync()
@@ -69,6 +73,7 @@ public sealed class ProfileService : IProfileService
             var scalar = await cmd.ExecuteScalarAsync();
             if (scalar is not null && scalar != DBNull.Value) id = Convert.ToInt32(scalar);
         }
+        Log.Debug("GetDefaultProfileAsync: default profile id = {Id}.", id.HasValue ? id.Value.ToString() : "none set");
         return id is null ? null : await LoadFullAsync(conn, id.Value);
     }
 
@@ -263,6 +268,8 @@ WHERE pm.ProfileId = @id ORDER BY pm.LoadOrder;";
         source.Name = await EnsureUniqueNameAsync(newName);
         source.IsDefault = false;
         foreach (var mod in source.Mods) mod.ModId = 0; // re-upserted on save
+        Log.Debug("CloneProfileAsync: cloning profile {SourceId} as '{NewName}' with {ModCount} mod(s).",
+            id, source.Name, source.Mods.Count);
         return await CreateProfileAsync(source);
     }
 
@@ -320,6 +327,8 @@ WHERE pm.ProfileId = @id ORDER BY pm.LoadOrder;";
         imported.IsDefault = false;
         imported.Name = await EnsureUniqueNameAsync(string.IsNullOrWhiteSpace(imported.Name) ? "Imported Profile" : imported.Name);
         foreach (var mod in imported.Mods) mod.ModId = 0;
+        Log.Debug("ImportProfileAsync: importing '{Name}' from {Path} with {ModCount} mod(s).",
+            imported.Name, filePath, imported.Mods.Count);
         return await CreateProfileAsync(imported);
     }
 
@@ -328,6 +337,8 @@ WHERE pm.ProfileId = @id ORDER BY pm.LoadOrder;";
     private static async Task SaveChildrenAsync(SqliteConnection conn, SqliteTransaction tx, ServerProfile p)
     {
         await DeleteChildrenAsync(conn, tx, p.Id);
+        Log.Debug("SaveChildrenAsync(Profile {Id}): {Motd} MOTD line(s), {Mods} mod(s), {HtmlUris} HTML URI(s), {Ips} headless IP(s).",
+            p.Id, p.MotdLines.Count, p.Mods.Count, p.AllowedHTMLLoadURIs.Distinct().Count(), p.HeadlessClientIPs.Distinct().Count());
 
         // MOTD
         for (var i = 0; i < p.MotdLines.Count; i++)
@@ -458,7 +469,9 @@ ON CONFLICT(WorkshopId, LocalPath) DO UPDATE SET
             idCmd.CommandText = "SELECT Id FROM Mods WHERE WorkshopId = @w AND LocalPath = @lp;";
             idCmd.Parameters.AddWithValue("@w", (long)mod.WorkshopId);
             idCmd.Parameters.AddWithValue("@lp", mod.LocalPath);
-            return Convert.ToInt32(await idCmd.ExecuteScalarAsync());
+            var modId = Convert.ToInt32(await idCmd.ExecuteScalarAsync());
+            Log.Debug("UpsertModAsync: '{Name}' (WorkshopId {WorkshopId}) -> Mods.Id {ModId}.", mod.Name, mod.WorkshopId, modId);
+            return modId;
         }
     }
 
@@ -477,7 +490,11 @@ ON CONFLICT(WorkshopId, LocalPath) DO UPDATE SET
         for (var i = 2; ; i++)
         {
             var candidate = $"{desired} ({i})";
-            if (!existing.Contains(candidate)) return candidate;
+            if (!existing.Contains(candidate))
+            {
+                Log.Debug("EnsureUniqueNameAsync: '{Desired}' was taken, resolved to '{Candidate}'.", desired, candidate);
+                return candidate;
+            }
         }
     }
 

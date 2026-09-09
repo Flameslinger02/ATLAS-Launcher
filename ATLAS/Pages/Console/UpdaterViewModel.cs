@@ -82,7 +82,11 @@ public partial class UpdaterViewModel : BaseViewModel
     private async Task BrowseArmaDir()
     {
         var dir = await _dialogs.BrowseFolderAsync("Select the Arma 3 server install directory", ArmaServerDirectory);
-        if (!string.IsNullOrWhiteSpace(dir)) ArmaServerDirectory = dir;
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            Log.Debug("Arma server directory set via browse: {Dir}.", dir);
+            ArmaServerDirectory = dir;
+        }
     }
 
     private bool CanUpdateArma => !IsUpdatingArma && !IsMaintenanceRunning;
@@ -92,6 +96,7 @@ public partial class UpdaterViewModel : BaseViewModel
     {
         if (!await _steam.IsSteamCmdAvailableAsync())
         {
+            Log.Debug("Update Arma requested but SteamCMD is not set up.");
             await _dialogs.ShowErrorAsync("SteamCMD not set up",
                 "SteamCMD isn't installed yet. Set it up under Settings → SteamCMD (Download SteamCMD), then try again.");
             return;
@@ -126,6 +131,8 @@ public partial class UpdaterViewModel : BaseViewModel
             : $"Installing / updating the Arma 3 dedicated server into:\r\n  {dir}");
         AppendArma(UseProfilingBranch && !updatingGame ? "Branch: profiling" : "Branch: release");
 
+        Log.Debug("Updating Arma server: dir={Dir}, gameInstall={IsGame}, branch={Branch}.",
+            dir, updatingGame, UseProfilingBranch && !updatingGame ? "profiling" : "release");
         var progress = new Progress<string>(line => OnUi(() => AppendArma(line)));
         try
         {
@@ -172,11 +179,13 @@ public partial class UpdaterViewModel : BaseViewModel
         var profile = _profiles.ActiveProfile;
         if (profile is null)
         {
+            Log.Debug("Update & Restart requested but no active profile.");
             await _dialogs.ShowErrorAsync("No active profile", "Activate a profile first.");
             return;
         }
         if (!await _steam.IsSteamCmdAvailableAsync())
         {
+            Log.Debug("Update & Restart requested but SteamCMD is not set up.");
             await _dialogs.ShowErrorAsync("SteamCMD not set up",
                 "SteamCMD isn't installed yet. Set it up under Settings → SteamCMD (Download SteamCMD), then try again.");
             return;
@@ -184,7 +193,10 @@ public partial class UpdaterViewModel : BaseViewModel
         if (!await _dialogs.ConfirmAsync("Update & Restart",
                 $"Update the Arma 3 server and {profile.Name}'s Workshop mods, then restart the server now?",
                 "Update & Restart", "Cancel"))
+        {
+            Log.Debug("Update & Restart declined by user for profile '{Name}'.", profile.Name);
             return;
+        }
 
         _maintCts = new CancellationTokenSource();
         IsMaintenanceRunning = true;
@@ -242,6 +254,7 @@ public partial class UpdaterViewModel : BaseViewModel
             }
             if (!result.UpdateAvailable)
             {
+                Log.Debug("ATLAS update check: up to date ({Current}).", CurrentVersionText);
                 AtlasStatus = $"Up to date ({CurrentVersionText}).";
                 await _dialogs.ShowInfoAsync("Up to date", $"You're running the latest version ({CurrentVersionText}).");
                 return;
@@ -249,6 +262,7 @@ public partial class UpdaterViewModel : BaseViewModel
             if (string.IsNullOrWhiteSpace(result.AssetDownloadUrl))
             {
                 // A newer release exists but has no portable exe asset to swap in — fall back to the browser.
+                Log.Debug("ATLAS update check: v{Latest} available but has no portable asset.", result.LatestVersion);
                 AtlasStatus = $"v{result.LatestVersion} available (no portable asset).";
                 if (await _dialogs.ConfirmAsync("Update available",
                         $"v{result.LatestVersion} is available but has no downloadable ATLAS.exe. Open the release page?",
@@ -264,6 +278,7 @@ public partial class UpdaterViewModel : BaseViewModel
                     $"ATLAS will download the new version, then close and relaunch automatically.{notes}",
                     "Update & Restart", "Cancel"))
             {
+                Log.Debug("ATLAS update to v{Latest} declined by user.", result.LatestVersion);
                 AtlasStatus = $"v{result.LatestVersion} available.";
                 return;
             }

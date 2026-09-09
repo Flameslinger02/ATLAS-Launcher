@@ -148,7 +148,10 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
         try
         {
             if (_server.TryAdoptRunningServer(p))
+            {
+                Log.Debug("Re-attached to a running server for profile '{Name}'.", p.Name);
                 StatusMessage = "Re-attached to a server still running from a previous session.";
+            }
         }
         catch (Exception ex) { Log.Warning(ex, "Re-attach attempt failed."); }
     }
@@ -172,6 +175,7 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
 
     private void ApplyRconState(RconState s)
     {
+        Log.Debug("Dashboard observed RCON state change to {State}.", s);
         RconState = s;
         if (s != RconState.Connected) { Missions.Clear(); PlayerCount = 0; }
         else _ = LoadMissionsAsync();
@@ -193,6 +197,7 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
         try
         {
             var missions = await _rcon.GetMissionsAsync();
+            Log.Debug("Loaded {Count} mission(s) for the Dashboard dropdown.", missions.Count);
             OnUi(() =>
             {
                 Missions.Clear();
@@ -397,11 +402,13 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
                 var publicIp = await _publicIp.GetPublicIpAsync(p.PublicIpOverride);
                 if (publicIp is null)
                 {
+                    Log.Debug("Reachability check: public IP could not be determined.");
                     _lastPublicListed = null; _publicNoApiKey = false;
                 }
                 else
                 {
                     var (status, entry) = await _masterList.FindAsync(publicIp, p.Port);
+                    Log.Debug("Reachability check: master-list status {Status} for {Ip}:{Port}.", status, publicIp, p.Port);
                     _publicNoApiKey = status == MasterListStatus.NoApiKey;
                     switch (status)
                     {
@@ -460,6 +467,7 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
         if (!await MissionDependencyGate.ConfirmAsync(_depChecker, _dialogs, p)) return;
         try
         {
+            Log.Debug("Dashboard: launching server for profile '{Name}'.", p.Name);
             StatusMessage = "Launching server...";
             await _server.LaunchAsync(p);
         }
@@ -507,6 +515,7 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
     {
         var p = _profiles.ActiveProfile;
         if (p is null) return;
+        Log.Debug("Dashboard: starting headless clients for profile '{Name}'.", p.Name);
         try { StatusMessage = "Starting headless clients..."; await _hc.LaunchAllAsync(p); }
         catch (Exception ex) { await _dialogs.ShowErrorAsync("Headless clients", ex.Message); }
     }
@@ -514,6 +523,7 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
     [RelayCommand]
     private async Task StopHeadlessClients()
     {
+        Log.Debug("Dashboard: stopping headless clients.");
         try { await _hc.StopAllAsync(); }
         catch (Exception ex) { await _dialogs.ShowErrorAsync("Headless clients", ex.Message); }
     }
@@ -532,6 +542,7 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
         if (p is null) return;
         if (string.IsNullOrWhiteSpace(p.RconPassword))
         {
+            Log.Debug("Dashboard: RCON connect requested but profile '{Name}' has no RCON password.", p.Name);
             await _dialogs.ShowErrorAsync("RCON", "This profile has no RCON password. Set one on the Server Config / RCON tab.");
             return;
         }
@@ -569,7 +580,12 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
         try
         {
             var players = await _rcon.GetPlayersAsync();
-            foreach (var pl in players) await RunRcon(() => _rcon.KickPlayerAsync(pl.Id, "Server maintenance"));
+            Log.Debug("Dashboard: kicking all {Count} connected player(s).", players.Count);
+            foreach (var pl in players)
+            {
+                Log.Debug("Kicking player {Id} ({Name}).", pl.Id, pl.Name);
+                await RunRcon(() => _rcon.KickPlayerAsync(pl.Id, "Server maintenance"));
+            }
         }
         catch (Exception ex) { await _dialogs.ShowErrorAsync("Kick all", ex.Message); }
     }

@@ -338,6 +338,7 @@ public sealed class AtlasCommandModule : InteractionModuleBase<SocketInteraction
         if (ids.Count == 0) { await FollowupAsync("No Workshop mods to update."); return; }
         var login = _steam.GetSavedUsername();
         if (string.IsNullOrWhiteSpace(login)) { await FollowupAsync("No saved Steam login; update skipped."); return; }
+        Log.Debug("update-mods dispatched: {Count} workshop mod(s) queued.", ids.Count);
 
         // A full SteamCMD update + redeploy can exceed Discord's ~15-min interaction-token lifetime, after which
         // FollowupAsync would throw. Acknowledge now while the token is fresh, then report completion via a plain
@@ -402,6 +403,7 @@ public sealed class AtlasCommandModule : InteractionModuleBase<SocketInteraction
         if (p is null) { await RespondAsync("No active profile.", ephemeral: true); return; }
         int.TryParse(argStr, out var arg);
         await DeferAsync();
+        Log.Debug("Discord confirmation button executed: action={Action}, arg={Arg}, user={UserId}", action, arg, Context.User.Id);
         string result;
         try
         {
@@ -461,6 +463,7 @@ public sealed class AtlasCommandModule : InteractionModuleBase<SocketInteraction
 
     private async Task<bool> Deny(string msg)
     {
+        Log.Debug("Discord command denied for user {UserId}: {Reason}", Context.User.Id, msg);
         await RespondAsync($"❌ {msg}", ephemeral: true);
         return false;
     }
@@ -499,6 +502,10 @@ public sealed class AtlasCommandModule : InteractionModuleBase<SocketInteraction
 
     private async Task LogAsync(string command, string args, string result)
     {
+        // Log the command name (safe) and the argument LENGTH only — args can be arbitrary user-typed text
+        // (e.g. /atlas say, /atlas rcon) and are not logged raw here. Full args still go to DiscordCommandLog below.
+        Log.Debug("Discord command /atlas {Command} invoked by {UserId} (argLength={ArgLength}) -> {Result}",
+            command, Context.User.Id, args?.Length ?? 0, result);
         try
         {
             var pid = _profiles.ActiveProfile?.Id;

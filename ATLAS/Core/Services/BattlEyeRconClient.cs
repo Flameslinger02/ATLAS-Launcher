@@ -41,6 +41,7 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
     {
         Disconnect();
         SetState(RconState.Connecting);
+        Log.Debug("RCON connecting to {Host}:{Port}.", host, port);
         try
         {
             var udp = new UdpClient();
@@ -56,6 +57,7 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
             var token = cts.Token;
             _receiveTask = Task.Run(() => ReceiveLoopAsync(udp, cts, token));
 
+            Log.Verbose("RCON >> login packet to {Host}:{Port} ({Bytes} byte password).", host, port, password.Length);
             await SendAsync(BuildPacket(Login, Encoding.UTF8.GetBytes(password))).ConfigureAwait(false);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -90,14 +92,17 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
     {
         CancellationTokenSource? cts;
         UdpClient? udp;
+        int pendingCount;
         lock (_lock)
         {
             cts = _cts; _cts = null;
             udp = _udp; _udp = null;
             _loginTcs?.TrySetResult(false);    // unblock a pending login wait
+            pendingCount = _pending.Count;
             foreach (var p in _pending.Values) p.Tcs.TrySetCanceled();
             _pending.Clear();
         }
+        Log.Debug("RCON disconnect requested (state {State}, {PendingCount} pending command(s) cancelled).", State, pendingCount);
         try { cts?.Cancel(); } catch { /* ignore */ }
         try { udp?.Close(); } catch { /* ignore */ }
         try { cts?.Dispose(); } catch { /* ignore */ }
@@ -133,6 +138,7 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
 
         try
         {
+            Log.Verbose("RCON >> seq {Seq}: {Command}", seq, command);
             await SendAsync(BuildPacket(Command, payload)).ConfigureAwait(false);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -149,15 +155,24 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
     public async Task<List<RconPlayer>> GetPlayersAsync(CancellationToken ct = default)
     {
         var players = ParsePlayers(await SendCommandAsync("players", ct).ConfigureAwait(false));
+        Log.Debug("RCON players: parsed {Count} player(s).", players.Count);
         try { _players.OnNext(players); } catch (ObjectDisposedException) { /* disposed mid-flight */ }
         return players;
     }
 
     public async Task<List<RconBan>> GetBansAsync(CancellationToken ct = default)
-        => ParseBans(await SendCommandAsync("bans", ct).ConfigureAwait(false));
+    {
+        var bans = ParseBans(await SendCommandAsync("bans", ct).ConfigureAwait(false));
+        Log.Debug("RCON bans: parsed {Count} ban(s).", bans.Count);
+        return bans;
+    }
 
     public async Task<List<string>> GetMissionsAsync(CancellationToken ct = default)
-        => ParseMissions(await SendCommandAsync("missions", ct).ConfigureAwait(false));
+    {
+        var missions = ParseMissions(await SendCommandAsync("missions", ct).ConfigureAwait(false));
+        Log.Debug("RCON missions: parsed {Count} mission(s).", missions.Count);
+        return missions;
+    }
 
     public Task SayGlobalAsync(string message) => SendCommandAsync($"say -1 {message}");
     public Task SayPlayerAsync(int id, string message) => SendCommandAsync($"say {id} {message}");
@@ -175,14 +190,16 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
 
     private async Task ReceiveLoopAsync(UdpClient udp, CancellationTokenSource ownCts, CancellationToken ct)
     {
+        Log.Debug("RCON receive loop started.");
         try
         {
             while (!ct.IsCancellationRequested)
             {
                 UdpReceiveResult result;
                 try { result = await udp.ReceiveAsync(ct).ConfigureAwait(false); }
-                catch (OperationCanceledException) { break; }
-                catch (Exception) { break; }   // socket closed / error
+                catch (OperationCanceledException) { Log.Debug("RCON receive loop cancelled."); break; }
+                catch (Exception ex) { Log.Debug(ex, "RCON receive loop: socket error; ending loop."); break; }   // socket closed / error
+                Log.Verbose("RCON << datagram ({Bytes} bytes).", result.Buffer.Length);
                 HandleDatagram(result.Buffer);
             }
         }
@@ -216,6 +233,7 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
         switch (type)
         {
             case Login:
+                Log.Debug("RCON << login response: {Success}.", buf[8] == 0x01);
                 _loginTcs?.TrySetResult(buf[8] == 0x01);
                 break;
 
@@ -228,11 +246,15 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
                     var total = buf[10];
                     var index = buf[11];
                     var part = Encoding.UTF8.GetString(buf, 12, buf.Length - 12);
+                    // NOTE: command replies (e.g. "players"/"bans") can contain player names, GUIDs and IPs.
+                    Log.Verbose("RCON << seq {Seq} part {Index}/{Total}: {Part}", seq, index + 1, total, part);
                     CompleteMultipart(seq, total, index, part);
                 }
                 else
                 {
                     var data = buf.Length > 9 ? Encoding.UTF8.GetString(buf, 9, buf.Length - 9) : string.Empty;
+                    // NOTE: command replies (e.g. "players"/"bans") can contain player names, GUIDs and IPs.
+                    Log.Verbose("RCON << seq {Seq}: {Data}", seq, data);
                     CompleteSingle(seq, data);
                 }
                 break;
@@ -242,9 +264,16 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
             {
                 var seq = buf[8];
                 _ = SendAsync(BuildPacket(ServerMessage, new[] { seq }));   // always acknowledge (even duplicates)
-                if (_lastMsgSeq == seq) break;                              // de-dupe a resent message
+                if (_lastMsgSeq == seq)
+                {
+                    Log.Debug("RCON << duplicate server message seq {Seq} ignored.", seq);
+                    break;                                                 // de-dupe a resent message
+                }
                 _lastMsgSeq = seq;
                 var msg = buf.Length > 9 ? Encoding.UTF8.GetString(buf, 9, buf.Length - 9) : string.Empty;
+                // NOTE: server messages include player connect/disconnect, chat and BE admin/kick notices,
+                // which can contain player names, GUIDs and IPs.
+                Log.Verbose("RCON << message: {Message}", msg);
                 try { _messages.OnNext(msg); } catch (ObjectDisposedException) { /* disposed mid-flight */ }
                 break;
             }
@@ -289,10 +318,11 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
                 var idleMs = (DateTime.UtcNow.Ticks - Interlocked.Read(ref _lastSentTicks)) / TimeSpan.TicksPerMillisecond;
                 if (idleMs < 25_000) continue;
 
+                Log.Debug("RCON keepalive: idle {IdleMs}ms >= 25000ms threshold; sending empty command.", idleMs);
                 // An empty command IS the keepalive; routing it through SendCommandAsync reuses the
                 // collision-safe seq allocation and pending lifecycle (so it can't clash with a real command).
                 try { await SendCommandAsync(string.Empty, ct).ConfigureAwait(false); }
-                catch { /* a dead socket surfaces via the receive loop */ }
+                catch (Exception ex) { Log.Debug(ex, "RCON keepalive send failed (a dead socket surfaces via the receive loop)."); }
             }
         }
         catch (OperationCanceledException) { /* expected on disconnect */ }
@@ -310,7 +340,7 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
                 if (State != RconState.Connected) continue;
                 // GetPlayersAsync publishes to _players; subscribers do the join/leave diff + history.
                 try { await GetPlayersAsync(ct).ConfigureAwait(false); }
-                catch { /* a dead socket surfaces via the receive loop; transient errors are skipped */ }
+                catch (Exception ex) { Log.Debug(ex, "RCON player poll failed (transient; a dead socket surfaces via the receive loop)."); }
             }
         }
         catch (OperationCanceledException) { /* expected on disconnect */ }
@@ -467,6 +497,7 @@ public sealed class BattlEyeRconClient : IBattlEyeRconClient, IDisposable
 
     private void SetState(RconState s)
     {
+        Log.Debug("RCON state -> {State}.", s);
         try { _state.OnNext(s); } catch (ObjectDisposedException) { /* disposed mid-flight */ }
     }
 

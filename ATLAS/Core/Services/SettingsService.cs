@@ -54,6 +54,7 @@ public sealed class SettingsService : ISettingsService
         try
         {
             await SaveInternalAsync().ConfigureAwait(false);
+            Log.Debug("Settings saved to {Path}", AppConstants.SettingsPath);
         }
         catch (Exception ex)
         {
@@ -89,6 +90,7 @@ public sealed class SettingsService : ISettingsService
         Directory.CreateDirectory(AppConstants.AppDataRoot);
         // Write to a temp file then move, so a crash mid-write never corrupts settings.json.
         var tempPath = AppConstants.SettingsPath + ".tmp";
+        Log.Debug("Writing settings to temp file {TempPath} before atomic move.", tempPath);
         await using (var fs = File.Create(tempPath))
         {
             await JsonSerializer.SerializeAsync(fs, Settings, JsonOptions).ConfigureAwait(false);

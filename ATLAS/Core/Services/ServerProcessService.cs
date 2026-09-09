@@ -208,6 +208,7 @@ public sealed class ServerProcessService : IServerProcessService, IDisposable
 
             _stopRequested = false;
             EmitLog($"Launching: {Path.GetFileName(exe)} {args}");
+            Log.Debug("Launching '{Profile}': {Exe} {Args}", p.Name, exe, args);
 
             // Publish the process reference BEFORE Start so the Exited handler (which can only fire after
             // Start) always sees the correct process — important for a launch that exits almost instantly.
@@ -279,6 +280,7 @@ public sealed class ServerProcessService : IServerProcessService, IDisposable
         _stopRequested = true;
         SetState(ServerState.Stopping);
         EmitLog(force ? "Force-killing the server..." : "Stopping the server...");
+        Log.Debug("Stopping server '{Profile}' (force={Force}).", _launchProfile?.Name, force);
 
         try
         {
@@ -299,10 +301,14 @@ public sealed class ServerProcessService : IServerProcessService, IDisposable
                 // down and a console process has no main window), there is nothing to wait for: use a short
                 // grace instead of the full 30s so Stop stays responsive.
                 var grace = TimeSpan.FromSeconds(rconSent || windowClosed ? 30 : 5);
+                Log.Debug("Stop: rconSent={RconSent}, windowClosed={WindowClosed}, grace={Grace}s.",
+                    rconSent, windowClosed, grace.TotalSeconds);
                 var exited = await WaitForExitAsync(proc, grace, ct).ConfigureAwait(false);
                 if (!exited)
                 {
                     EmitLog($"Graceful stop timed out after {grace.TotalSeconds:0}s; killing the process.");
+                    Log.Warning("Graceful stop of '{Profile}' timed out after {Grace}s; force-killing.",
+                        _launchProfile?.Name, grace.TotalSeconds);
                     proc.Kill(entireProcessTree: true);
                 }
             }
@@ -379,10 +385,13 @@ public sealed class ServerProcessService : IServerProcessService, IDisposable
         if (stopRequested)
         {
             EmitLog($"Server stopped (exit code {exitCode}).");
+            Log.Information("Server '{Profile}' stopped (exit code {ExitCode}).", _launchProfile?.Name, exitCode);
             return;
         }
 
         EmitLog($"Server exited unexpectedly (exit code {exitCode}). Crash #{crashes}.");
+        Log.Warning("Server '{Profile}' exited unexpectedly (exit code {ExitCode}); crash #{Crashes}.",
+            _launchProfile?.Name, exitCode, crashes);
 
         var p = _launchProfile;
         var willRestart = p is { AutoRestartOnCrash: true }
@@ -434,6 +443,7 @@ public sealed class ServerProcessService : IServerProcessService, IDisposable
     {
         var delay = Math.Max(0, p.AutoRestartDelaySeconds);
         EmitLog($"Auto-restarting in {delay}s...");
+        Log.Information("Auto-restarting '{Profile}' in {Delay}s.", p.Name, delay);
         try { await Task.Delay(TimeSpan.FromSeconds(delay)).ConfigureAwait(false); }
         catch { /* ignore */ }
 

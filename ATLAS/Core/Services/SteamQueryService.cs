@@ -48,10 +48,21 @@ public sealed class SteamQueryService : ISteamQueryService
                 response = (await udp.ReceiveAsync(cts.Token).ConfigureAwait(false)).Buffer;
             }
 
-            return Parse(response);
+            var info = Parse(response);
+            Log.Debug("A2S query to {Host}:{Port}: {Result}.", host, queryPort,
+                info is null ? "unparseable reply" : $"{info.Name} ({info.Players}/{info.MaxPlayers} on {info.Map})");
+            return info;
         }
-        catch (OperationCanceledException) { return null; }                    // timed out — not answering
-        catch (SocketException) { return null; }                               // port closed / unreachable
+        catch (OperationCanceledException)
+        {
+            Log.Debug("A2S query to {Host}:{Port} timed out after {Timeout}.", host, queryPort, timeout);
+            return null;                                                       // timed out — not answering
+        }
+        catch (SocketException ex)
+        {
+            Log.Debug("A2S query to {Host}:{Port} failed: {Message}.", host, queryPort, ex.Message);
+            return null;                                                       // port closed / unreachable
+        }
         catch (Exception ex)
         {
             Log.Debug(ex, "A2S query to {Host}:{Port} failed.", host, queryPort);

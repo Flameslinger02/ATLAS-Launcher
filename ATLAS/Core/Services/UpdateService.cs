@@ -31,6 +31,7 @@ public sealed class UpdateService : IUpdateService
             result.Error = "GitHub owner/repo is not configured.";
             return result;
         }
+        Log.Debug("Update check: resolved repo {Owner}/{Repo}.", owner, repo);
 
         try
         {
@@ -69,13 +70,19 @@ public sealed class UpdateService : IUpdateService
                 result.AssetDownloadUrl = asset.BrowserDownloadUrl;
                 result.AssetSize = asset.Size;
             }
+            Log.Debug("Update check: portable asset {Found} for release {Tag}.",
+                asset is not null ? "found" : "not found", release.TagName);
 
             var latest = ParseVersion(release.TagName);
             result.LatestVersion = latest is null ? CleanTag(release.TagName) : VersionToDisplay(latest);
+            Log.Debug("Update check: comparing current {Current} vs latest {Latest}.", current, latest);
 
             if (latest is null)
+            {
                 // We found a release but couldn't compare its tag — don't silently claim "up to date".
                 result.Error = $"Could not parse the latest release tag '{release.TagName}'.";
+                Log.Warning("Update check: could not parse the latest release tag '{Tag}'.", release.TagName);
+            }
             else if (latest > current)
                 result.UpdateAvailable = true;
 
@@ -155,6 +162,8 @@ public sealed class UpdateService : IUpdateService
                 // check runs each tick. Still bounded by the interval setting, just less efficient.
                 Log.Debug("Update poll for {Owner}/{Repo} returned no ETag — conditional polling unavailable.",
                     owner, repo);
+            else
+                Log.Debug("Update poll for {Owner}/{Repo}: release changed (etag {Etag}).", owner, repo, etag);
             _latestReleaseEtag = etag;
             return true;
         }
@@ -200,6 +209,8 @@ public sealed class UpdateService : IUpdateService
         using var resp = await http
             .GetAsync(result.AssetDownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct)
             .ConfigureAwait(false);
+        Log.Verbose("Update download response: status {Status}, content-length {Length}.",
+            (int)resp.StatusCode, resp.Content.Headers.ContentLength);
         resp.EnsureSuccessStatusCode();
         var total = resp.Content.Headers.ContentLength ?? result.AssetSize;
 
@@ -244,6 +255,7 @@ public sealed class UpdateService : IUpdateService
         var pid = Environment.ProcessId;
         var scriptPath = Path.Combine(Path.GetTempPath(), "ATLAS_update", "apply-update.ps1");
         File.WriteAllText(scriptPath, HelperScript);
+        Log.Debug("Wrote update helper script to {Script}.", scriptPath);
 
         // Detached, hidden helper: waits for us to exit, swaps the exe, relaunches ATLAS, then self-deletes.
         var psi = new ProcessStartInfo

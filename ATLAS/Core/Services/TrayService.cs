@@ -40,7 +40,11 @@ public sealed class TrayService : IDisposable
     /// <summary>Builds the tray icon and wires it to <paramref name="window"/>. Call once, on the UI thread.</summary>
     public void Initialize(Window window)
     {
-        if (_tray is not null || _disposed) return; // initialize exactly once
+        if (_tray is not null || _disposed)
+        {
+            Log.Debug("TrayService.Initialize skipped (already initialized or disposed).");
+            return; // initialize exactly once
+        }
         _window = window;
 
         _tray = new TaskbarIcon { ToolTipText = "ATLAS" };
@@ -59,6 +63,7 @@ public sealed class TrayService : IDisposable
         _window.Closing += OnWindowClosing;
         UpdateTooltip();
         UpdateMenuState();
+        Log.Debug("TrayService initialized.");
     }
 
     private void TryLoadIcon()
@@ -108,9 +113,11 @@ public sealed class TrayService : IDisposable
         var profile = _profiles.ActiveProfile;
         if (profile is null)
         {
+            Log.Debug("Tray Start Server requested but no active profile.");
             ShowBalloon("ATLAS", "No active profile to start.", BalloonIcon.Warning);
             return;
         }
+        Log.Debug("Tray Start Server requested for profile '{Name}'.", profile.Name);
         await _server.LaunchAsync(profile);
     }
 
@@ -118,6 +125,7 @@ public sealed class TrayService : IDisposable
     {
         var previous = _state;
         _state = state;
+        Log.Debug("Tray observed server state change: {Previous} -> {State}.", previous, state);
         UpdateTooltip();
         UpdateMenuState();
 
@@ -166,6 +174,7 @@ public sealed class TrayService : IDisposable
 
     private void ExitApp()
     {
+        Log.Debug("Tray Exit requested; shutting down.");
         _exiting = true;
         Application.Current?.Shutdown();
     }
@@ -200,6 +209,7 @@ public sealed class TrayService : IDisposable
     {
         if (_disposed) return;   // idempotent: App.OnExit disposes explicitly AND the host disposes the singleton
         _disposed = true;
+        Log.Debug("TrayService disposing.");
         try { _stateSub?.Dispose(); } catch { /* ignore */ }
         try { _playersSub?.Dispose(); } catch { /* ignore */ }
         if (_window is not null) { try { _window.Closing -= OnWindowClosing; } catch { /* ignore */ } }

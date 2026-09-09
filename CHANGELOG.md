@@ -2,6 +2,27 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.13] — 2026-09-08
+
+### Fixed
+- **"Update All" for mods could loop, repeatedly claiming an update was still needed even right after
+  finishing.** Checking each mod's Workshop metadata straight after a batch download (one network call per
+  mod, back-to-back, with no delay) could occasionally fail for one or more mods — a rate limit or a
+  transient network hiccup. When that happened, ATLAS still marked the mod "up to date" without actually
+  confirming it, so the next "Check for Updates" compared against a stale timestamp and flagged it outdated
+  again, even though SteamCMD had already finished downloading it correctly. Updating mods one at a time via
+  right-click worked fine, since a single metadata call is far less likely to hit the same hiccup. ATLAS now
+  only clears a mod's "needs update" flag once its metadata is actually confirmed current.
+
+### Changed
+- **Much more detailed logging throughout the app**, at Debug/Verbose levels (Settings → Log Level). This
+  includes, for the first time, every raw line SteamCMD prints during a download/update — previously nothing
+  below a summary line was captured anywhere, which made a case like the bug above hard to diagnose after
+  the fact. Server lifecycle (launch/stop/crash/auto-restart), database schema migrations, the Discord bot,
+  the scheduler, and RCON traffic all get the same treatment now. No passwords, API keys, tokens, or other
+  secrets are ever included. "Help the developer" diagnostic reports are unaffected — their privacy filtering
+  is unchanged.
+
 ## [0.4.12] — 2026-09-06
 
 ### Fixed

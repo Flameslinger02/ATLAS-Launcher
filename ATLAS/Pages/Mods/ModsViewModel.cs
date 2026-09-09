@@ -314,6 +314,11 @@ public partial class ModsViewModel : BaseViewModel
                     row.Mod.UpdateAvailable = row.Mod.LastUpdated < info.TimeUpdated;
                     if (row.Mod.UpdateAvailable) outdated++;
                 }
+                else
+                {
+                    Log.Warning("Check-for-updates metadata fetch failed for {Id} ({Name}); leaving its update state as-is.",
+                        row.Mod.WorkshopId, row.Mod.Name);
+                }
                 await _library.UpsertModAsync(row.Mod);
                 OnUi(() => row.Status = StatusFor(row.Mod));
                 progress.Report($"  {row.Mod.Name}: {(row.Mod.UpdateAvailable ? "update available" : "up to date")}");
@@ -460,14 +465,24 @@ public partial class ModsViewModel : BaseViewModel
         {
             if (!byId.TryGetValue(id, out var mod)) continue;
             var info = await _steam.GetWorkshopModInfoAsync(id);
+            mod.LastChecked = DateTime.UtcNow;
             if (info is not null)
             {
                 if (!string.IsNullOrWhiteSpace(info.Title)) mod.Name = info.Title;
                 mod.SteamFileSize = info.FileSize;
                 mod.LastUpdated = info.TimeUpdated;
+                mod.UpdateAvailable = false;   // just downloaded and metadata confirmed current
+                Log.Debug("Post-update metadata confirmed for {Id}: now current as of {TimeUpdated:u}.",
+                    id, info.TimeUpdated);
             }
-            mod.LastChecked = DateTime.UtcNow;
-            mod.UpdateAvailable = false;   // just downloaded — current by definition
+            else
+            {
+                // Couldn't confirm against the Workshop (rate limit / transient network failure) — SteamCMD
+                // may well have downloaded fine, but we can't verify LastUpdated against Steam's timestamp, so
+                // don't lie and clear the flag. Leave UpdateAvailable as-is; the next "Check for Updates" will
+                // re-evaluate once the API call succeeds.
+                Log.Warning("Post-update metadata refresh failed for Workshop item {Id}; leaving update state as-is.", id);
+            }
             await _library.UpsertModAsync(mod);
         }
     }

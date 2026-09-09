@@ -175,7 +175,9 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
     {
         if (Profile is null) return false;
         SyncProfile();
-        return Serialize(Profile) != _baselineJson;
+        var dirty = Serialize(Profile) != _baselineJson;
+        Log.Debug("IsDirty() -> {Dirty} for profile '{Name}'.", dirty, Profile.Name);
+        return dirty;
     }
 
     /// <summary>Pushes the editable collections (MOTD / extensions / mods) back onto the working copy.</summary>
@@ -213,6 +215,7 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
         var error = Validate();
         if (error is not null)
         {
+            Log.Debug("SaveInternalAsync: validation failed for '{Name}': {Error}", Profile.Name, error);
             await _dialogs.ShowErrorAsync("Validation", error);
             return false;
         }
@@ -337,7 +340,9 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
     {
         if (Profile is null) return;
         var p = Profile;
-        switch ((p.MissionDifficulty ?? "Regular").Trim().ToLowerInvariant())
+        var preset = (p.MissionDifficulty ?? "Regular").Trim().ToLowerInvariant();
+        Log.Debug("ApplyDifficultyPreset: applying '{Preset}' preset to '{Name}'.", preset, p.Name);
+        switch (preset)
         {
             case "recruit":
                 SetDiff(p, 2, 2, 2, 2, 2, 2, 2, 2, 1,
@@ -540,7 +545,11 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
         var input = await _dialogs.PromptAsync("Add Workshop Mod", "Workshop URL or numeric ID", string.Empty);
         if (string.IsNullOrWhiteSpace(input)) return;
         var id = ParseWorkshopId(input);
-        if (id == 0) { await _dialogs.ShowErrorAsync("Invalid input", "Could not find a Workshop ID."); return; }
+        if (id == 0)
+        {
+            Log.Debug("AddByWorkshop: could not parse a Workshop ID out of '{Input}'.", input);
+            await _dialogs.ShowErrorAsync("Invalid input", "Could not find a Workshop ID."); return;
+        }
         AddOrActivate(new ArmaModEntry { WorkshopId = id, Name = $"Workshop {id}", FolderName = $"@{id}" });
     }
 
@@ -625,6 +634,7 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
         catch (Exception ex) { Log.Warning(ex, "Could not load the global mod library for the profile Mods tab."); return; }
 
         var present = new HashSet<string>(Mods.Select(ModKey), StringComparer.OrdinalIgnoreCase);
+        var added = 0;
         foreach (var lib in library)
         {
             if (!present.Add(ModKey(lib))) continue;   // already on the profile, or a duplicate library row
@@ -636,7 +646,10 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
             lib.IsHeadlessOnly = false;
             lib.IsOptional = false;
             Mods.Add(lib);
+            added++;
         }
+        Log.Debug("MergeLibraryModsAsync: added {Added} of {Total} library mod(s) not already on the profile.",
+            added, library.Count);
         RefreshModSummary();
     }
 
@@ -662,12 +675,14 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
             Mods.RemoveAt(i);
             Mods.Insert(i, existing);
             SelectedMod = existing;
+            Log.Debug("AddOrActivate: '{Key}' already in the list — re-activated existing row.", key);
         }
         else
         {
             mod.LoadOrder = Mods.Count;
             Mods.Add(mod);
             SelectedMod = mod;
+            Log.Debug("AddOrActivate: '{Key}' added as a new row (LoadOrder {LoadOrder}).", key, mod.LoadOrder);
         }
         RefreshModSummary();
     }
@@ -693,6 +708,7 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
                 Missions.Clear();
                 Terrains.Clear();
                 MissionStatus = "No server / mission folder set.";
+                Log.Debug("ReloadMissionsAsync: skipped, no server/mission folder set for the current profile.");
                 UpdateQueueSummary();
                 return;
             }
@@ -773,6 +789,7 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
             ? Profile.MissionDirectory
             : Path.Combine(Profile.ServerDirectory ?? string.Empty, SelectedMission.SourceFolder);
         var path = Path.Combine(dir, SelectedMission.PboFileName);
+        Log.Debug("ShowMissionDependenciesAsync: resolved mission path {Path}.", path);
 
         try
         {
@@ -807,7 +824,12 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
                 if (Directory.Exists(candidate)) target = candidate;
             }
         }
-        if (string.IsNullOrWhiteSpace(target)) return;
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            Log.Debug("OpenMissionFolder: no target folder could be resolved for '{Name}'.", Profile.Name);
+            return;
+        }
+        Log.Debug("OpenMissionFolder: opening {Target}.", target);
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); } catch { }
     }
 
@@ -845,7 +867,10 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
         // Legacy fallback: a profile saved before the queue existed only has the single MissionName — treat it as
         // the one checked mission so nothing is lost.
         if (queue.Count == 0 && !string.IsNullOrWhiteSpace(Profile?.MissionName))
+        {
             queue.Add(Profile!.MissionName.Trim());
+            Log.Debug("MarkQueuedMissions: MissionQueue empty, falling back to legacy MissionName '{Name}'.", Profile.MissionName);
+        }
         foreach (var m in _allMissions)
             m.IsActive = queue.Contains(m.FullPboName);
         UpdateQueueSummary();

@@ -55,8 +55,9 @@ public partial class HcLogWindow : Window
             }
         }
 
-        if (rpt is null) { Append("(No .rpt log file found yet for this instance.)"); return; }
+        if (rpt is null) { Log.Debug("HcLogWindow: no .rpt found under {Directory} after polling.", _directory); Append("(No .rpt log file found yet for this instance.)"); return; }
 
+        Log.Debug("HcLogWindow: tailing {Rpt}.", rpt);
         Append($"Tailing {Path.GetFileName(rpt)}");
         try
         {
@@ -73,7 +74,15 @@ public partial class HcLogWindow : Window
                     var lastNl = text.LastIndexOf('\n');
                     if (lastNl >= 0)
                     {
-                        foreach (var line in text[..lastNl].Split('\n')) Append(line.TrimEnd('\r'));
+                        // Raw per-line HC RPT output (analogous to Console page's server RPT tail /
+                        // SteamCmdService's stdout logging). Can include player join/leave, BE notices etc. —
+                        // may contain player names/GUIDs/IPs.
+                        foreach (var line in text[..lastNl].Split('\n'))
+                        {
+                            var trimmed = line.TrimEnd('\r');
+                            Log.Verbose("HC RPT << {Line}", trimmed);
+                            Append(trimmed);
+                        }
                         pending.Clear();
                         pending.Append(text[(lastNl + 1)..]);
                     }
@@ -85,7 +94,11 @@ public partial class HcLogWindow : Window
         catch (Exception ex) { Log.Warning(ex, "HC log tail error."); Append($"[tail error] {ex.Message}"); }
     }
 
-    private void OnClear(object sender, RoutedEventArgs e) => _lines.Clear();
+    private void OnClear(object sender, RoutedEventArgs e)
+    {
+        Log.Debug("HcLogWindow: log view cleared ({Count} lines).", _lines.Count);
+        _lines.Clear();
+    }
 
     private void OnOpenFolder(object sender, RoutedEventArgs e)
     {
@@ -93,6 +106,7 @@ public partial class HcLogWindow : Window
         {
             var target = Directory.Exists(_directory) ? _directory
                 : Path.GetDirectoryName(_directory) ?? _directory;
+            Log.Debug("HcLogWindow: opening folder {Target}.", target);
             Process.Start(new ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true });
         }
         catch (Exception ex) { Log.Warning(ex, "Failed to open HC log folder."); }

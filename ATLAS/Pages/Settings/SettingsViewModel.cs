@@ -120,10 +120,11 @@ public partial class SettingsViewModel : BaseViewModel
     /// Deliberately writes ONLY its own field and saves — routing through <see cref="ApplyAndSaveAsync"/>
     /// would also flush half-typed text boxes.
     /// </summary>
-    private void PersistToggle(Action<Core.Models.AppSettings> apply)
+    private void PersistToggle(Action<Core.Models.AppSettings> apply, [System.Runtime.CompilerServices.CallerMemberName] string? caller = null)
     {
         if (_seeding) return;
         apply(_settings.Settings);
+        Log.Debug("Settings toggle applied ({Caller}).", caller);
         _ = SaveToggleAsync();
     }
 
@@ -150,7 +151,11 @@ public partial class SettingsViewModel : BaseViewModel
         PersistToggle(s => s.HelpDeveloperDiagnostics = value);
         // Switching it on should produce a report from the server that is already running, rather than
         // making the user wait for the next restart.
-        if (value && !_seeding) _diagnostics.RequestRun();
+        if (value && !_seeding)
+        {
+            Log.Debug("Diagnostics enabled; requesting an immediate report run.");
+            _diagnostics.RequestRun();
+        }
     }
 
     // Default OFF = filtered/safe (allow-list + masking). ON sends the raw, unfiltered RCON stream — only
@@ -213,6 +218,7 @@ public partial class SettingsViewModel : BaseViewModel
         // it just from loading the page is wasted work.
         if (_seeding) return;
         var theme = value ? ThemeService.Light : ThemeService.Dark;
+        Log.Debug("Theme toggle changed to {Theme} from Settings page.", theme);
         _theme.Apply(theme);
         _settings.Settings.Theme = theme;
         _ = SaveToggleAsync();
@@ -261,6 +267,7 @@ public partial class SettingsViewModel : BaseViewModel
                 "Remove the saved Steam username and SteamCMD's cached login token?")) return;
         _steam.ClearSavedCredentials();
         SteamUsername = string.Empty;
+        Log.Debug("Saved Steam credentials cleared.");
         StatusMessage = "Saved Steam credentials cleared.";
     }
 
@@ -286,7 +293,10 @@ public partial class SettingsViewModel : BaseViewModel
             Func<CancellationToken, Task<string?>> guard = _ =>
                 _dialogs.PromptAsync("Steam Guard",
                     "Enter the Steam Guard code (from your email or the Steam mobile app).", string.Empty);
+            // Never log the password or Steam Guard code — only that a login was attempted and its outcome.
+            Log.Debug("Steam login attempt starting.");
             var ok = await _steam.LoginAsync(user.Trim(), pass, progress, ct, guard);
+            Log.Debug("Steam login attempt result: {Ok}", ok);
             OnUi(() => SteamUsername = _steam.GetSavedUsername() ?? user.Trim());
             await _dialogs.ShowInfoAsync("Steam login",
                 ok ? "Logged in to Steam. Mod downloads and updates won't prompt again."
@@ -312,10 +322,12 @@ public partial class SettingsViewModel : BaseViewModel
         var dir = _arma.FindServerDirectory();
         if (string.IsNullOrWhiteSpace(dir))
         {
+            Log.Debug("DetectArmaServer: no Arma 3 server install found.");
             StatusMessage = "No Arma 3 server install was found in your Steam libraries.";
             return;
         }
         ArmaServerDirectory = dir;
+        Log.Debug("DetectArmaServer resolved {Path}", dir);
         StatusMessage = "Detected Arma 3 server install.";
     }
 
@@ -342,6 +354,8 @@ public partial class SettingsViewModel : BaseViewModel
 
         await RunBusyAsync("Testing Steam API key…", async ct =>
         {
+            // The key itself is never logged — only whether the test used the entered value or the saved one.
+            Log.Debug("Testing Steam API key ({Source}).", string.IsNullOrWhiteSpace(enteredKey) ? "saved" : "entered");
             var ok = await _steam.TestApiKeyAsync(key, ct);
             await _dialogs.ShowInfoAsync(ok ? "API Key OK" : "API Key",
                 ok ? "Steam accepted the API key." : "Steam rejected the API key (or the request failed).");
@@ -357,6 +371,7 @@ public partial class SettingsViewModel : BaseViewModel
         _settings.Settings.SteamApiKeyEncrypted = string.Empty;
         await _settings.SaveAsync();
         HasSavedApiKey = false;
+        Log.Debug("Steam API key cleared.");
         StatusMessage = "Steam API key cleared.";
     }
 
@@ -444,6 +459,7 @@ public partial class SettingsViewModel : BaseViewModel
                     catch (Exception ex) { Log.Warning(ex, "Could not delete log file {File}.", file); }
                 }
             }
+            Log.Debug("ClearOldLogs: deleted {Count} log file(s) older than {Cutoff:yyyy-MM-dd}.", deleted, cutoff);
             StatusMessage = $"Deleted {deleted} old log file(s).";
         }
         catch (Exception ex)
@@ -485,10 +501,12 @@ public partial class SettingsViewModel : BaseViewModel
         {
             s.SteamApiKeyEncrypted = _secrets.Encrypt(enteredApiKey.Trim());   // DPAPI; never plaintext
             HasSavedApiKey = true;
+            Log.Debug("Steam API key updated (value not logged).");
         }
 
         // Apply the log level to the live logger immediately.
         _levelSwitch.MinimumLevel = ParseLevel(LogLevel);
+        Log.Debug("Log level changed to {Level} from Settings page.", _levelSwitch.MinimumLevel);
 
         await _settings.SaveAsync();
         OnPropertyChanged(nameof(GitHubUrl));
@@ -504,6 +522,7 @@ public partial class SettingsViewModel : BaseViewModel
                 "Reset ALL settings to defaults? This also clears the stored Steam API key and Discord token. " +
                 "This cannot be undone.", "Reset", "Cancel")) return;
 
+        Log.Debug("Reset all settings requested from Settings page.");
         await _settings.ResetAsync();
         SeedFromSettings();
         // Re-apply the (now default) theme + log level so the live app matches the reset state.
@@ -696,6 +715,7 @@ public partial class SettingsViewModel : BaseViewModel
         {
             Directory.CreateDirectory(path);
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            Log.Debug("Opened folder {Path}.", path);
         }
         catch (Exception ex)
         {

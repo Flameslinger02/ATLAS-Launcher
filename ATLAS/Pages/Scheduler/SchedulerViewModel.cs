@@ -64,6 +64,7 @@ public partial class SchedulerViewModel : BaseViewModel, IDisposable
             foreach (var t in tasks)
                 Tasks.Add(new ScheduledTaskRow(t, _scheduler.GetHumanReadableCron(t.CronExpression)));
             if (selectedId is int id) SelectedTask = Tasks.FirstOrDefault(r => r.Id == id);
+            Log.Debug("Scheduler view reloaded {Count} task(s) for profile {ProfileId}.", tasks.Count, p.Id);
         }
         catch (Exception ex) { Log.Error(ex, "Failed to load scheduled tasks."); }
     }
@@ -97,6 +98,7 @@ public partial class SchedulerViewModel : BaseViewModel, IDisposable
         if (await _editor.EditAsync(task, isNew: true))
         {
             await _scheduler.CreateTaskAsync(task);
+            Log.Debug("Scheduler: user created task '{Name}'.", task.Name);
             StatusMessage = $"Created '{task.Name}'.";
         }
     }
@@ -109,6 +111,7 @@ public partial class SchedulerViewModel : BaseViewModel, IDisposable
         if (await _editor.EditAsync(copy, isNew: false))
         {
             await _scheduler.UpdateTaskAsync(copy);
+            Log.Debug("Scheduler: user edited task '{Name}' (id {Id}).", copy.Name, copy.Id);
             StatusMessage = $"Updated '{copy.Name}'.";
         }
     }
@@ -117,6 +120,7 @@ public partial class SchedulerViewModel : BaseViewModel, IDisposable
     private async Task Clone()
     {
         if (SelectedTask is null) return;
+        Log.Debug("Scheduler: user cloning task '{Name}' (id {Id}).", SelectedTask.Name, SelectedTask.Id);
         await _scheduler.CloneTaskAsync(SelectedTask.Id);
         StatusMessage = "Task cloned (disabled).";
     }
@@ -126,6 +130,7 @@ public partial class SchedulerViewModel : BaseViewModel, IDisposable
     {
         if (SelectedTask is null) return;
         if (!await _dialogs.ConfirmAsync("Delete task", $"Delete scheduled task '{SelectedTask.Name}'?")) return;
+        Log.Debug("Scheduler: user deleting task '{Name}' (id {Id}).", SelectedTask.Name, SelectedTask.Id);
         await _scheduler.DeleteTaskAsync(SelectedTask.Id);
         StatusMessage = "Task deleted.";
     }
@@ -134,6 +139,7 @@ public partial class SchedulerViewModel : BaseViewModel, IDisposable
     private async Task RunNow()
     {
         if (SelectedTask is null) return;
+        Log.Debug("Scheduler: user triggered task '{Name}' (id {Id}) to run now.", SelectedTask.Name, SelectedTask.Id);
         await _scheduler.TriggerNowAsync(SelectedTask.Id);
         StatusMessage = $"Triggered '{SelectedTask.Name}'.";
     }
@@ -142,6 +148,8 @@ public partial class SchedulerViewModel : BaseViewModel, IDisposable
     private async Task ToggleEnabled()
     {
         if (SelectedTask is null) return;
+        Log.Debug("Scheduler: user toggling task '{Name}' (id {Id}) -> {State}.",
+            SelectedTask.Name, SelectedTask.Id, SelectedTask.IsEnabled ? "disabled" : "enabled");
         if (SelectedTask.IsEnabled) await _scheduler.DisableTaskAsync(SelectedTask.Id);
         else await _scheduler.EnableTaskAsync(SelectedTask.Id);
     }

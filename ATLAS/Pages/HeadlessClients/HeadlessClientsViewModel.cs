@@ -57,6 +57,7 @@ public partial class HeadlessClientsViewModel : BaseViewModel, IDisposable
 
     private void OnActiveProfileChanged(object? sender, ServerProfile profile) => OnUi(() =>
     {
+        Log.Debug("HeadlessClientsViewModel: active profile changed to {ProfileId}.", profile?.Id);
         OnPropertyChanged(nameof(HasActiveProfile));
         SeedConfig(profile);
         _hc.ConfigureInstances(profile?.HeadlessClientCount ?? 0);
@@ -120,6 +121,8 @@ public partial class HeadlessClientsViewModel : BaseViewModel, IDisposable
             _hc.ConfigureInstances(p.HeadlessClientCount);
             Rebuild();
             StatusMessage = "Headless client configuration saved.";
+            Log.Debug("HeadlessClientsViewModel: config saved (count={Count}, autoRestart={AutoRestart}).",
+                p.HeadlessClientCount, p.HeadlessAutoRestart);
         }
         catch (Exception ex)
         {
@@ -135,6 +138,7 @@ public partial class HeadlessClientsViewModel : BaseViewModel, IDisposable
     {
         var p = _profiles.ActiveProfile;
         if (p is null) return;
+        Log.Debug("HeadlessClientsViewModel: StartAll invoked.");
         try { StatusMessage = "Starting all headless clients..."; await _hc.LaunchAllAsync(p); }
         catch (Exception ex) { await _dialogs.ShowErrorAsync("Headless clients", ex.Message); }
     }
@@ -142,6 +146,7 @@ public partial class HeadlessClientsViewModel : BaseViewModel, IDisposable
     [RelayCommand]
     private async Task StopAll()
     {
+        Log.Debug("HeadlessClientsViewModel: StopAll invoked.");
         try { StatusMessage = "Stopping all headless clients..."; await _hc.StopAllAsync(); }
         catch (Exception ex) { await _dialogs.ShowErrorAsync("Headless clients", ex.Message); }
     }
@@ -151,6 +156,7 @@ public partial class HeadlessClientsViewModel : BaseViewModel, IDisposable
     {
         var p = _profiles.ActiveProfile;
         if (row is null || p is null) return;
+        Log.Debug("HeadlessClientsViewModel: StartOne invoked for index {Index}.", row.Index);
         try { await _hc.LaunchSingleAsync(p, row.Index); }
         catch (Exception ex) { await _dialogs.ShowErrorAsync("Headless clients", ex.Message); }
     }
@@ -159,6 +165,7 @@ public partial class HeadlessClientsViewModel : BaseViewModel, IDisposable
     private async Task StopOne(HcInstanceRow? row)
     {
         if (row is null) return;
+        Log.Debug("HeadlessClientsViewModel: StopOne invoked for index {Index}.", row.Index);
         try { await _hc.StopSingleAsync(row.Index); }
         catch (Exception ex) { await _dialogs.ShowErrorAsync("Headless clients", ex.Message); }
     }
@@ -168,6 +175,7 @@ public partial class HeadlessClientsViewModel : BaseViewModel, IDisposable
     {
         var p = _profiles.ActiveProfile;
         if (row is null || p is null) return;
+        Log.Debug("HeadlessClientsViewModel: RestartOne invoked for index {Index}.", row.Index);
         try { await _hc.RestartSingleAsync(p, row.Index); }
         catch (Exception ex) { await _dialogs.ShowErrorAsync("Headless clients", ex.Message); }
     }
@@ -179,6 +187,7 @@ public partial class HeadlessClientsViewModel : BaseViewModel, IDisposable
         try
         {
             var dir = _hc.GetInstanceLogDirectory(row.Index);
+            Log.Debug("HeadlessClientsViewModel: opening log window for {Name} ({Dir}).", row.Name, dir);
             var window = new HcLogWindow(row.Name, dir)
             {
                 Owner = Application.Current?.MainWindow

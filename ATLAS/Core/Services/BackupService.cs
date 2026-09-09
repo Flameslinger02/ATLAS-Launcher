@@ -72,7 +72,10 @@ public sealed class BackupService : IBackupService
                 AddTree(zip, Path.Combine(serverDir, keys), KeysPrefix, ct, progress);
 
             // 4) Mission folder(s) — full scope.
-            foreach (var dir in MissionDirs(profile))
+            var missionDirs = MissionDirs(profile).ToList();
+            Log.Debug("CreateBackupAsync('{Profile}'): {Count} mission folder(s) resolved: {Dirs}.",
+                profile.Name, missionDirs.Count, string.Join(", ", missionDirs));
+            foreach (var dir in missionDirs)
                 AddTree(zip, dir, MissionsPrefix + Path.GetFileName(dir) + "/", ct, progress);
         }, ct).ConfigureAwait(false);
 
@@ -89,6 +92,8 @@ public sealed class BackupService : IBackupService
             throw new InvalidOperationException("The profile's server directory is not set.");
         Directory.CreateDirectory(serverDir);
 
+        var restored = 0;
+        var unrecognized = 0;
         await Task.Run(() =>
         {
             using var zip = ZipFile.OpenRead(zipPath);
@@ -107,13 +112,20 @@ public sealed class BackupService : IBackupService
                     var f when f.StartsWith(MissionsPrefix) => Path.Combine(serverDir, f[MissionsPrefix.Length..]),
                     _ => null,
                 };
-                if (dest is null) continue;
+                if (dest is null)
+                {
+                    if (entry.FullName != ProfileJson) unrecognized++;
+                    continue;
+                }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 progress?.Report($"Restoring {entry.FullName}…");
                 entry.ExtractToFile(dest, overwrite: true);
+                restored++;
             }
         }, ct).ConfigureAwait(false);
+        Log.Debug("RestoreBackupAsync {Zip}: restored {Restored} file(s), {Unrecognized} unrecognized entry(ies) skipped.",
+            zipPath, restored, unrecognized);
 
         Log.Information("Restored backup {Zip} into {Dir}.", zipPath, serverDir);
         progress?.Report("Restore complete.");
@@ -143,7 +155,12 @@ public sealed class BackupService : IBackupService
     private static void AddTree(ZipArchive zip, string sourceDir, string entryPrefix, CancellationToken ct,
         IProgress<string>? progress, Func<string, bool>? filter = null)
     {
-        if (!Directory.Exists(sourceDir)) return;
+        if (!Directory.Exists(sourceDir))
+        {
+            Log.Debug("AddTree: skipped {Prefix} — source directory {Dir} does not exist.", entryPrefix, sourceDir);
+            return;
+        }
+        var added = 0;
         foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
         {
             ct.ThrowIfCancellationRequested();
@@ -151,7 +168,9 @@ public sealed class BackupService : IBackupService
             var rel = Path.GetRelativePath(sourceDir, file).Replace('\\', '/');
             progress?.Report($"Adding {entryPrefix}{rel}…");
             zip.CreateEntryFromFile(file, entryPrefix + rel, CompressionLevel.Optimal);
+            added++;
         }
+        Log.Debug("AddTree: added {Count} file(s) from {Dir} under {Prefix}.", added, sourceDir, entryPrefix);
     }
 
     private static string MakeSafe(string name)

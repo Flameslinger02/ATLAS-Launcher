@@ -78,10 +78,16 @@ public partial class AppLogViewModel : BaseViewModel, IDisposable
     }
 
     partial void OnSearchTextChanged(string value) => ApplyFilter();
-    partial void OnMinLevelChanged(string value) => ApplyFilter();
+
+    partial void OnMinLevelChanged(string value)
+    {
+        Log.Debug("App Log filter level changed to '{Level}'.", value);
+        ApplyFilter();
+    }
 
     partial void OnIsPausedChanged(bool value)
     {
+        Log.Debug("App Log view {State}.", value ? "paused" : "resumed");
         if (!value) ApplyFilter();      // catch up on the entries buffered while paused
         UpdateStatus();
     }
@@ -116,6 +122,7 @@ public partial class AppLogViewModel : BaseViewModel, IDisposable
     [RelayCommand]
     private void Clear()
     {
+        Log.Debug("App Log cleared by user ({Count} buffered entries removed).", _all.Count);
         _all.Clear();
         Entries.Clear();
         UpdateStatus();
@@ -132,6 +139,7 @@ public partial class AppLogViewModel : BaseViewModel, IDisposable
             // on a thread-pool continuation, which would race OnLogged mutating _all on the UI thread.
             var lines = _all.Select(e => e.Display).ToList();
             await File.WriteAllLinesAsync(path, lines);
+            Log.Debug("Exported {Count} app log line(s) to {Path}.", lines.Count, path);
             StatusText = $"Exported {lines.Count} line(s).";
         }
         catch (Exception ex)

@@ -19,11 +19,13 @@ public sealed class ThemeService : IThemeService
     public void Apply(string theme)
     {
         var normalized = string.Equals(theme, Light, StringComparison.OrdinalIgnoreCase) ? Light : Dark;
+        Log.Debug("ThemeService.Apply requested theme={Requested}, normalized={Normalized}.", theme, normalized);
 
         var app = Application.Current;
         if (app is null)
         {
             // No Application yet (e.g. unit harness) — record intent so callers see the right value.
+            Log.Debug("ThemeService.Apply: no Application.Current yet; recording intent only.");
             CurrentTheme = normalized;
             return;
         }
@@ -62,7 +64,10 @@ public sealed class ThemeService : IThemeService
         // Already on the requested palette → nothing to do (idempotent).
         if (existing?.Source is not null &&
             existing.Source.OriginalString.EndsWith(targetSource, StringComparison.OrdinalIgnoreCase))
+        {
+            Log.Debug("SwapPalette: already on {Theme} palette; no-op.", theme);
             return;
+        }
 
         var replacement = new ResourceDictionary
         {

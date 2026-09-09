@@ -65,7 +65,11 @@ public sealed class NavigationService : INavigationService
     public async Task<bool> ConfirmLeaveAsync()
     {
         if (CurrentView is FrameworkElement { DataContext: INavigationGuard guard })
-            return await guard.CanLeaveAsync();
+        {
+            var canLeave = await guard.CanLeaveAsync();
+            Log.Debug("ConfirmLeaveAsync: guard on {Key} returned canLeave={CanLeave}.", CurrentPageKey, canLeave);
+            return canLeave;
+        }
         return true;
     }
 }

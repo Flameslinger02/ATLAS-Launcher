@@ -41,12 +41,14 @@ public sealed class HeadlessClientService : IHeadlessClientService, IDisposable
                 }
             }
         }
+        if (added.Count > 0) Log.Debug("HeadlessClientService: configured {Count} instance(s), {Added} newly added.", count, added.Count);
         foreach (var inst in added) Notify(inst);   // notify outside the lock
     }
 
     public async Task LaunchAllAsync(ServerProfile profile, CancellationToken ct = default)
     {
         var count = Math.Max(0, profile.HeadlessClientCount);
+        Log.Debug("HeadlessClientService: launching all {Count} headless client(s).", count);
         ConfigureInstances(count);
         for (var i = 0; i < count; i++)
         {
@@ -66,7 +68,11 @@ public sealed class HeadlessClientService : IHeadlessClientService, IDisposable
         lock (_gate)
         {
             _lastProfile = profile;
-            if (inst.State is ServerState.Starting or ServerState.Running) return Task.CompletedTask;
+            if (inst.State is ServerState.Starting or ServerState.Running)
+            {
+                Log.Debug("HeadlessClientService: HC{Index} already {State}; launch request ignored.", index, inst.State);
+                return Task.CompletedTask;
+            }
             if (resetCrashes) inst.CrashCount = 0;
             inst.State = ServerState.Starting;
         }
@@ -77,6 +83,7 @@ public sealed class HeadlessClientService : IHeadlessClientService, IDisposable
             var exe = ResolveHcExe(profile);
             if (!File.Exists(exe))
                 throw new InvalidOperationException($"Headless-client executable not found: {exe}");
+            Log.Debug("HeadlessClientService: HC{Index} resolved exe {Exe}.", index, exe);
 
             Directory.CreateDirectory(InstanceProfileDir(index));   // per-index so each HC's .rpt is isolated
 
@@ -155,6 +162,7 @@ public sealed class HeadlessClientService : IHeadlessClientService, IDisposable
 
         if (proc is null || proc.HasExited)
         {
+            Log.Debug("HeadlessClientService: HC{Index} stop requested but already exited/not running.", index);
             lock (_gate) { inst.Process = null; inst.State = ServerState.Stopped; }
             Notify(inst);
             return;
@@ -165,8 +173,10 @@ public sealed class HeadlessClientService : IHeadlessClientService, IDisposable
 
         try
         {
+            Log.Debug("HeadlessClientService: HC{Index} (PID {Pid}) killing process tree.", index, proc.Id);
             proc.Kill(entireProcessTree: true);    // headless clients have no RCON; terminate directly
-            await WaitForExitAsync(proc, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            var exited = await WaitForExitAsync(proc, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            Log.Debug("HeadlessClientService: HC{Index} exited within timeout: {Exited}.", index, exited);
         }
         catch (Exception ex)
         {
@@ -221,11 +231,13 @@ public sealed class HeadlessClientService : IHeadlessClientService, IDisposable
         try { proc.Dispose(); } catch { /* idempotent */ }
         Notify(inst);
 
-        if (stopRequested) return;
+        if (stopRequested) { Log.Debug("HeadlessClientService: HC{Index} exited (stop was requested).", index); return; }
 
         Log.Warning("Headless client {Name} exited unexpectedly (crash #{Count}).", inst.Name, crashes);
 
         var cap = p?.MaxCrashesBeforeGiveUp ?? 0;     // 0 = unlimited; mirrors the server crash budget
+        Log.Debug("HeadlessClientService: HC{Index} crash {Count}, cap {Cap}, autoRestart {AutoRestart}.",
+            index, crashes, cap, p?.HeadlessAutoRestart ?? false);
         if (p is { HeadlessAutoRestart: true } && (cap == 0 || crashes < cap))
         {
             _ = AutoRestartAsync(p, index);
@@ -239,12 +251,13 @@ public sealed class HeadlessClientService : IHeadlessClientService, IDisposable
     private async Task AutoRestartAsync(ServerProfile p, int index)
     {
         var delay = Math.Max(0, p.AutoRestartDelaySeconds);
+        Log.Debug("HeadlessClientService: HC{Index} auto-restart in {Delay}s.", index, delay);
         try { await Task.Delay(TimeSpan.FromSeconds(delay)).ConfigureAwait(false); }
         catch { /* ignore */ }
 
         bool stopRequested;
         lock (_gate) stopRequested = _stopRequested.GetValueOrDefault(index);
-        if (stopRequested) return;
+        if (stopRequested) { Log.Debug("HeadlessClientService: HC{Index} auto-restart cancelled (stop requested during delay).", index); return; }
 
         try { await LaunchCoreAsync(p, index, resetCrashes: false).ConfigureAwait(false); }
         catch (Exception ex) { Log.Error(ex, "Headless client {Index} auto-restart failed.", index); }

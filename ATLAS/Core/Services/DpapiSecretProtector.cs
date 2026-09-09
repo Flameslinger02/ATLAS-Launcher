@@ -17,11 +17,17 @@ public sealed class DpapiSecretProtector : ISecretProtector
     /// <inheritdoc/>
     public string Encrypt(string plaintext)
     {
-        if (string.IsNullOrEmpty(plaintext)) return "";
+        if (string.IsNullOrEmpty(plaintext))
+        {
+            Log.Debug("DPAPI encrypt called with a null/empty value; returning empty string.");
+            return "";
+        }
         try
         {
             var data = Encoding.UTF8.GetBytes(plaintext);
             var encrypted = ProtectedData.Protect(data, optionalEntropy: null, DataProtectionScope.CurrentUser);
+            // Never log plaintext/ciphertext content — only that encryption happened.
+            Log.Debug("DPAPI encryption succeeded.");
             return Convert.ToBase64String(encrypted);
         }
         catch (Exception ex)
@@ -34,11 +40,17 @@ public sealed class DpapiSecretProtector : ISecretProtector
     /// <inheritdoc/>
     public string? Decrypt(string protectedBase64)
     {
-        if (string.IsNullOrEmpty(protectedBase64)) return null;
+        if (string.IsNullOrEmpty(protectedBase64))
+        {
+            Log.Debug("DPAPI decrypt called with a null/empty value; returning null.");
+            return null;
+        }
         try
         {
             var encrypted = Convert.FromBase64String(protectedBase64);
             var data = ProtectedData.Unprotect(encrypted, optionalEntropy: null, DataProtectionScope.CurrentUser);
+            // Never log plaintext/ciphertext content — only that decryption happened.
+            Log.Debug("DPAPI decryption succeeded.");
             return Encoding.UTF8.GetString(data);
         }
         catch (Exception ex)

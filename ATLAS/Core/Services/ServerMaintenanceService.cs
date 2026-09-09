@@ -29,6 +29,7 @@ public sealed class ServerMaintenanceService : IServerMaintenanceService
         // Stop first so SteamCMD can replace the server exe / mod files without file locks, and so mod
         // (re)deployment on the next launch links the freshly-updated content.
         var wasRunning = _server.CurrentState == ServerState.Running;
+        Log.Debug("UpdateAndRestartAsync('{Profile}'): server state before update = {State}.", profile.Name, _server.CurrentState);
         if (wasRunning)
         {
             Say("Stopping the server…");
@@ -49,12 +50,14 @@ public sealed class ServerMaintenanceService : IServerMaintenanceService
         }
 
         var ids = profile.Mods.Where(m => m.WorkshopId > 0).Select(m => m.WorkshopId).Distinct().ToList();
+        Log.Debug("UpdateAndRestartAsync('{Profile}'): {Count} distinct Workshop mod id(s) to consider.", profile.Name, ids.Count);
         var modsUpdated = 0;
         if (ids.Count > 0)
         {
             var login = _steamCmd.GetSavedUsername();
             if (string.IsNullOrWhiteSpace(login))
             {
+                Log.Debug("UpdateAndRestartAsync('{Profile}'): no saved Steam login — mod update skipped.", profile.Name);
                 Say("No saved Steam login — skipping mod updates (log in on the Mods page).");
             }
             else
@@ -76,8 +79,11 @@ public sealed class ServerMaintenanceService : IServerMaintenanceService
     private string StagingPath()
     {
         var configured = _settings.Settings.ModStagingDirectory;
-        return string.IsNullOrWhiteSpace(configured)
+        var resolved = string.IsNullOrWhiteSpace(configured)
             ? Path.Combine(AppConstants.AppDataRoot, "Mods")
             : configured;
+        Log.Debug("StagingPath: resolved -> {Path} ({Source}).", resolved,
+            string.IsNullOrWhiteSpace(configured) ? "default" : "configured");
+        return resolved;
     }
 }

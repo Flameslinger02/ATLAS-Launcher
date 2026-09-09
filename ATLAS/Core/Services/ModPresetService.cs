@@ -212,9 +212,15 @@ WHERE pm.PresetId = @id ORDER BY pm.LoadOrder;";
             {
                 var name = row.SelectSingleNode(".//td[@data-type='DisplayName']")?.InnerText.Trim();
                 var href = row.SelectSingleNode(".//a[@data-type='Link']")?.GetAttributeValue("href", string.Empty);
-                if (string.IsNullOrWhiteSpace(name)) continue;
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    Log.Debug("Skipped a preset row with no DisplayName while parsing {File}.", filePath);
+                    continue;
+                }
 
                 var workshopId = ExtractWorkshopId(href ?? string.Empty);
+                Log.Debug("Parsed preset mod '{Name}': workshopId={WorkshopId} (local={IsLocal}).",
+                    name, workshopId, workshopId == 0);
                 mods.Add(new ArmaModEntry
                 {
                     Name = HtmlEntity.DeEntitize(name),

@@ -96,6 +96,7 @@ public partial class RconViewModel : BaseViewModel, IDisposable
         };
         if (s != RconState.Connected) ResetPlayerState();
         AppendLog($"[rcon] {s}");
+        Log.Debug("RconViewModel: state applied {State}.", s);
     }
 
     partial void OnConnectionStateChanged(RconState value)
@@ -145,7 +146,9 @@ public partial class RconViewModel : BaseViewModel, IDisposable
             return;
         }
         AppendLog($"[rcon] connecting to 127.0.0.1:{p.RconPort}...");
+        Log.Debug("RconViewModel: connecting to 127.0.0.1:{Port} for profile {ProfileId}.", p.RconPort, p.Id);
         var ok = await _rcon.ConnectAsync("127.0.0.1", p.RconPort, p.RconPassword);
+        Log.Debug("RconViewModel: connect result {Result}.", ok);
         if (ok) { await RefreshPlayers(); await RefreshBans(); }
     }
 
@@ -162,6 +165,8 @@ public partial class RconViewModel : BaseViewModel, IDisposable
         PushHistory(cmd);
         CommandInput = string.Empty;
         AppendLog($"> {cmd}");
+        // Command text itself is logged at Verbose by BattlEyeRconClient; only the fact/length is logged here.
+        Log.Debug("RconViewModel: console command issued ({Length} chars).", cmd.Length);
         try
         {
             var response = await _rcon.SendCommandAsync(cmd);
@@ -259,6 +264,7 @@ public partial class RconViewModel : BaseViewModel, IDisposable
     {
         if (!await _dialogs.ConfirmAsync("Kick all", "Kick every connected player?")) return;
         var snapshot = Players.ToList();
+        Log.Debug("RconViewModel: kicking all ({Count}) connected players.", snapshot.Count);
         foreach (var row in snapshot)
             await RunRcon(() => _rcon.KickPlayerAsync(row.Id, "Server maintenance"));
         await RefreshPlayers();
@@ -290,6 +296,7 @@ public partial class RconViewModel : BaseViewModel, IDisposable
 
         OnPropertyChanged(nameof(PlayersHeader));
         StatusMessage = $"{Players.Count} player(s) online.";
+        Log.Debug("RconViewModel: players list applied ({Count}).", Players.Count);
         RefreshCountdown = PollSeconds;   // a fresh list resets the visible auto-refresh countdown
     }
 
@@ -303,11 +310,18 @@ public partial class RconViewModel : BaseViewModel, IDisposable
         {
             foreach (var (guid, p) in current)
                 if (!_lastPlayers.ContainsKey(guid))
+                {
+                    // Player identity (name/GUID) — mirrors what's already visible in the Players grid.
+                    Log.Debug("RconViewModel: player join detected (guid {Guid}).", guid);
                     _ = WritePlayerHistoryAsync(p.Name, "Connected", p.Ip, guid);
+                }
 
             foreach (var (guid, name) in _lastPlayers)
                 if (!current.ContainsKey(guid))
+                {
+                    Log.Debug("RconViewModel: player leave detected (guid {Guid}).", guid);
                     _ = WritePlayerHistoryAsync(name, "Disconnected", string.Empty, guid);
+                }
         }
 
         _lastPlayers.Clear();
@@ -340,6 +354,8 @@ public partial class RconViewModel : BaseViewModel, IDisposable
         {
             var reason = await _dialogs.PromptAsync("Kick player", $"Reason for kicking {row.Name}:", "Kicked by admin");
             if (reason is null) continue;
+            // Player id logged for per-item traceability; name/reason are already shown in the app's own UI.
+            Log.Debug("RconViewModel: kicking player id {Id}.", row.Id);
             await RunRcon(() => _rcon.KickPlayerAsync(row.Id, reason));
         }
         await RefreshPlayers();
@@ -351,6 +367,7 @@ public partial class RconViewModel : BaseViewModel, IDisposable
         {
             var (minutes, reason) = await PromptBanAsync(row.Name);
             if (reason is null) continue;
+            Log.Debug("RconViewModel: banning player id {Id} for {Minutes} minute(s).", row.Id, minutes);
             await RunRcon(() => _rcon.BanPlayerAsync(row.Id, minutes, reason));
             await WriteBanHistoryAsync(row.Guid, row.Name, minutes, reason);
         }
@@ -363,6 +380,7 @@ public partial class RconViewModel : BaseViewModel, IDisposable
         if (string.IsNullOrWhiteSpace(row.Guid)) { await _dialogs.ShowErrorAsync("Ban by GUID", "This player has no resolved GUID yet."); return; }
         var (minutes, reason) = await PromptBanAsync(row.Name);
         if (reason is null) return;
+        Log.Debug("RconViewModel: banning player by GUID for {Minutes} minute(s).", minutes);
         await RunRcon(() => _rcon.BanGuidAsync(row.Guid, minutes, reason));
         await WriteBanHistoryAsync(row.Guid, row.Name, minutes, reason);
         await RefreshBans();
@@ -373,6 +391,8 @@ public partial class RconViewModel : BaseViewModel, IDisposable
         if (row is null) return;
         var msg = await _dialogs.PromptAsync("Private message", $"Message to {row.Name}:");
         if (string.IsNullOrEmpty(msg)) return;
+        // Message content deliberately not logged (private message text); only the fact + length.
+        Log.Debug("RconViewModel: sending private message to player id {Id} ({Length} chars).", row.Id, msg.Length);
         await RunRcon(() => _rcon.SayPlayerAsync(row.Id, msg));
         AppendLog($"[pm->{row.Id}] {msg}");
     }
@@ -411,6 +431,7 @@ public partial class RconViewModel : BaseViewModel, IDisposable
             Bans.Clear();
             foreach (var b in bans) Bans.Add(b);
             StatusMessage = $"{Bans.Count} ban(s).";
+            Log.Debug("RconViewModel: bans list applied ({Count}).", Bans.Count);
         }
         catch (Exception ex) { AppendLog($"[error] bans: {ex.Message}"); }
     }
@@ -423,6 +444,7 @@ public partial class RconViewModel : BaseViewModel, IDisposable
         var ban = SelectedBan;
         if (ban is null) return;
         if (!await _dialogs.ConfirmAsync("Unban", $"Remove ban #{ban.Index} ({ban.GuidOrIp})?")) return;
+        Log.Debug("RconViewModel: removing ban #{Index}.", ban.Index);
         await RunRcon(() => _rcon.UnbanAsync(ban.Index));
         await RefreshBans();
     }
@@ -437,6 +459,7 @@ public partial class RconViewModel : BaseViewModel, IDisposable
         int.TryParse(minsText, out var minutes);
         var reason = await _dialogs.PromptAsync("Add ban", "Reason:", "Banned by admin");
         if (reason is null) return;
+        Log.Debug("RconViewModel: adding manual ban for {Minutes} minute(s).", minutes);
         await RunRcon(() => _rcon.BanGuidAsync(target.Trim(), minutes, reason));
         await WriteBanHistoryAsync(target.Trim(), string.Empty, minutes, reason);
         await RefreshBans();

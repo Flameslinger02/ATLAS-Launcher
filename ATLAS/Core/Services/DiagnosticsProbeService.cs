@@ -51,6 +51,7 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
 
     public void Start()
     {
+        Log.Debug("Diagnostics: watching server state.");
         // StateChanged is a BehaviorSubject, so this also seeds the current state for a server that was
         // already running (or adopted) before ATLAS started.
         _subs.Add(_server.StateChanged.Subscribe(s =>
@@ -62,7 +63,11 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
         }));
     }
 
-    public void RequestRun() => MaybeRun();
+    public void RequestRun()
+    {
+        Log.Debug("Diagnostics: run requested explicitly (setting toggled on).");
+        MaybeRun();
+    }
 
     /// <summary>
     /// Runs once per server session while the setting is on. NOTE: this deliberately does NOT depend on the
@@ -72,11 +77,12 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
     /// </summary>
     private void MaybeRun()
     {
-        if (_ranThisSession) return;
-        if (!_settings.Settings.HelpDeveloperDiagnostics) return;
-        if (_serverState != ServerState.Running) return;
+        if (_ranThisSession) { Log.Debug("Diagnostics: already ran this session; skipping."); return; }
+        if (!_settings.Settings.HelpDeveloperDiagnostics) { Log.Debug("Diagnostics: setting is off; skipping."); return; }
+        if (_serverState != ServerState.Running) { Log.Debug("Diagnostics: server state is {State}, not Running; skipping.", _serverState); return; }
 
         _ranThisSession = true;
+        Log.Debug("Diagnostics: conditions met; starting run.");
         _ = RunAsync();
     }
 
@@ -107,6 +113,8 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
                             "attempts.", p.RconPort);
                 return;
             }
+            Log.Debug("Diagnostics: RCON connected on port {Port}; building report (rawMode={RawMode}).",
+                p.RconPort, _settings.Settings.DiagnosticsRawMode);
 
             var path = await BuildReportAsync(cmd => rcon.SendCommandAsync(cmd), rcon.MessageReceived,
                 AppConstants.LogsDirectory, TimeSpan.FromSeconds(8),
@@ -178,6 +186,9 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
         var discarded = 0;
         using (messages.Subscribe(line =>
         {
+            // Always log the REDACTED form here regardless of rawMode — rawMode only controls what goes into
+            // the on-disk report the user explicitly opted into; Serilog output must stay masked either way.
+            Log.Verbose("Diagnostics: RCON message received (redacted): {Line}", Redact(line));
             lock (inbox) { inbox.Add(rawMode ? line : Redact(line)); }
         }))
         {
@@ -247,6 +258,7 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
     {
         lock (inbox) inbox.Clear();
 
+        Log.Debug("Diagnostics: probe {Command} starting.", command);
         sb.AppendLine($"--- {command} ---");
         sb.AppendLine($"({why})");
         try
@@ -262,15 +274,19 @@ public sealed class DiagnosticsProbeService : IDiagnosticsProbeService, IDisposa
         await Task.Delay(window).ConfigureAwait(false);
 
         int discarded;
+        int keptCount;
         lock (inbox)
         {
             var kept = inbox.Where(isExpected).ToList();
+            keptCount = kept.Count;
             discarded = inbox.Count - kept.Count;
             sb.AppendLine($"async output ({window.TotalSeconds:0}s window):");
             if (kept.Count == 0) sb.AppendLine("  (nothing received)");
             else foreach (var l in kept.Take(40)) sb.AppendLine("  " + l);
         }
         sb.AppendLine();
+        // Metadata only (counts) — no message content, so this is safe regardless of rawMode.
+        Log.Debug("Diagnostics: probe {Command} finished: kept {Kept}, discarded {Discarded}.", command, keptCount, discarded);
         return discarded;
     }
 

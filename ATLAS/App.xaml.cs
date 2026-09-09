@@ -89,12 +89,14 @@ public partial class App : Application
 
             // Apply the persisted log level and theme now, before any window is shown.
             _levelSwitch.MinimumLevel = ParseLevel(settings.Settings.LogLevel);
+            Log.Debug("Startup: log level set to {Level} from settings.", _levelSwitch.MinimumLevel);
             _host.Services.GetRequiredService<IThemeService>().Apply(settings.Settings.Theme);
 
             // Phase 0 Q3 = No auto-start (server). The default profile is still made the active
             // profile so the shell header and pages have context.
             var profiles = _host.Services.GetRequiredService<IProfileService>();
             var defaultProfile = await profiles.GetDefaultProfileAsync();
+            Log.Debug("Startup: default profile resolved={Resolved}.", defaultProfile is not null);
             if (defaultProfile is not null) profiles.SetActiveProfile(defaultProfile);
 
             // If a server from a previous session is still running (ATLAS leaves it alive on exit),
@@ -102,6 +104,7 @@ public partial class App : Application
             // Stop/Force-kill, RPT tail and crash detection are all restored on this launch.
             if (profiles.ActiveProfile is { } activeProfile)
             {
+                Log.Debug("Startup: attempting to adopt an already-running server for profile {ProfileId}.", activeProfile.Id);
                 try { _host.Services.GetRequiredService<IServerProcessService>().TryAdoptRunningServer(activeProfile); }
                 catch (Exception ex) { Log.Warning(ex, "Re-attach to a running server failed at startup."); }
             }
@@ -124,6 +127,8 @@ public partial class App : Application
 
             // Opt-in developer diagnostics. Starts watching for server sessions; does nothing at all unless
             // the user has ticked "Help the developer" in Settings.
+            var diagnosticsEnabled = settings.Settings.HelpDeveloperDiagnostics;
+            Log.Debug("Startup: diagnostics probe starting (enabled={Enabled}).", diagnosticsEnabled);
             _host.Services.GetRequiredService<IDiagnosticsProbeService>().Start();
         }
         catch (Exception ex)
@@ -179,6 +184,11 @@ public partial class App : Application
                 window.WindowStartupLocation = WindowStartupLocation.Manual;
                 window.Left = Math.Max(vx, Math.Min(left, vx + vw - w));
                 window.Top = Math.Max(vy, Math.Min(top, vy + vh - h));
+                Log.Debug("Restored window bounds to saved position ({Left}, {Top}).", window.Left, window.Top);
+            }
+            else
+            {
+                Log.Debug("No saved window position; using default startup location.");
             }
         }
         catch (Exception ex) { Log.Warning(ex, "Could not restore window bounds."); }

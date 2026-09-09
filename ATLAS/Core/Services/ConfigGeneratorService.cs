@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Atlas.Core.Models;
+using Serilog;
 
 namespace Atlas.Core.Services;
 
@@ -84,6 +85,8 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         if (p.UseHeadlessClients)
         {
             var ips = p.HeadlessClientIPs.Count > 0 ? p.HeadlessClientIPs : new List<string> { "127.0.0.1" };
+            Log.Debug("GenerateServerCfg({Name}): headless clients enabled, {Count} IP(s) ({Source}).",
+                p.Name, ips.Count, p.HeadlessClientIPs.Count > 0 ? "profile-configured" : "default 127.0.0.1");
             L("// --- Headless clients ---");
             L($"headlessClients[] = {ArrStr(ips)};");
             L($"localClient[] = {ArrStr(ips)};");
@@ -92,6 +95,7 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
 
         L("// --- Mission ---");
         var missionQueue = MissionQueueList(p);
+        Log.Debug("GenerateServerCfg({Name}): {Count} mission(s) in the rotation.", p.Name, missionQueue.Length);
         if (missionQueue.Length > 0)
         {
             L("class Missions");
@@ -174,6 +178,8 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
             || !string.IsNullOrWhiteSpace(p.OnDifferentData) || !string.IsNullOrWhiteSpace(p.OnUnsignedData)
             || !string.IsNullOrWhiteSpace(p.OnUserKicked))
         {
+            // Values are not logged — ServerCommandPassword in particular is a secret.
+            Log.Debug("GenerateServerCfg({Name}): scripting callbacks block emitted.", p.Name);
             L("// --- Scripting callbacks ---");
             if (!string.IsNullOrWhiteSpace(p.ServerCommandPassword)) L($"serverCommandPassword = {Str(p.ServerCommandPassword)};");
             if (!string.IsNullOrWhiteSpace(p.OnUserConnected)) L($"onUserConnected = {Str(p.OnUserConnected)};");
@@ -287,6 +293,7 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         var exe = !string.IsNullOrWhiteSpace(p.ServerExecutablePath)
             ? p.ServerExecutablePath
             : (p.UseProfilingBranch ? "arma3server_profiling_x64.exe" : "arma3server_x64.exe");
+        Log.Debug("BuildLaunchArguments({Name}): resolved server exe -> {Exe}.", p.Name, exe);
         sb.Append(Quote(exe));
 
         void Flag(string f) => sb.Append(' ').Append(f);
@@ -312,6 +319,10 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         var serverOnly = string.Join(";", ordered
             .Where(m => m.EnabledForServer && IsServerOnlyMod(m))
             .Select(ModFolder).Where(s => s.Length > 0));
+        Log.Debug("BuildLaunchArguments({Name}): {ModCount} mod(s) enabled for server ({RegularCount} -mod, {ServerOnlyCount} -serverMod).",
+            p.Name, ordered.Count(m => m.EnabledForServer),
+            regular.Length > 0 ? regular.Split(';').Length : 0,
+            serverOnly.Length > 0 ? serverOnly.Split(';').Length : 0);
         if (regular.Length > 0) Flag($"-mod={MaybeQuote(regular)}");
         if (serverOnly.Length > 0) Flag($"-serverMod={MaybeQuote(serverOnly)}");
 
@@ -326,7 +337,15 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         // service resolves its own directory (influenced by -profiles) and never loads our RCON config —
         // the tell is that the cfg is NOT renamed to beserver_x64_active_####.cfg while the server runs.
         if (p.EnableBattlEye && !string.IsNullOrWhiteSpace(p.ServerDirectory))
-            Flag($"-bepath={MaybeQuote(Path.Combine(p.ServerDirectory, "BattlEye"))}");
+        {
+            var bePath = Path.Combine(p.ServerDirectory, "BattlEye");
+            Log.Debug("BuildLaunchArguments({Name}): BattlEye enabled, -bepath={Path}.", p.Name, bePath);
+            Flag($"-bepath={MaybeQuote(bePath)}");
+        }
+        else
+        {
+            Log.Debug("BuildLaunchArguments({Name}): BattlEye {State}.", p.Name, p.EnableBattlEye ? "enabled but no ServerDirectory set (no -bepath)" : "disabled");
+        }
         if (p.ServerFilePatching) Flag("-filePatching");
         if (p.NetLog) Flag("-netlog");
         if (p.NoSound) Flag("-nosound");
@@ -379,11 +398,13 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         // cfg (stale RCON password), so clear any leftovers before writing. Only called while stopped.
         var beDir = Path.Combine(p.ServerDirectory, "BattlEye");
         Directory.CreateDirectory(beDir);
+        var staleCount = 0;
         foreach (var stale in Directory.EnumerateFiles(beDir, "*active*.cfg"))
         {
-            try { File.Delete(stale); }
+            try { File.Delete(stale); staleCount++; }
             catch (Exception ex) { Serilog.Log.Warning(ex, "Could not remove stale BattlEye config {File}.", stale); }
         }
+        if (staleCount > 0) Log.Debug("WriteAllConfigFilesAsync({Name}): removed {Count} stale BattlEye *active* cfg(s).", p.Name, staleCount);
         await File.WriteAllTextAsync(Path.Combine(beDir, "beserver_x64.cfg"), GenerateBeServerCfg(p), ct)
             .ConfigureAwait(false);
 
@@ -391,6 +412,7 @@ public sealed class ConfigGeneratorService : IConfigGeneratorService
         // (-profiles=<ServerDir>\profiles -name=<name>): <ServerDir>\profiles\Users\<name>\<name>.Arma3Profile.
         var profileName = string.IsNullOrWhiteSpace(p.ArmaProfileName) ? "ATLAS" : p.ArmaProfileName.Trim();
         var profileDir = Path.Combine(p.ServerDirectory, "profiles", "Users", profileName);
+        Log.Debug("WriteAllConfigFilesAsync({Name}): resolved Arma3Profile dir -> {Dir}.", p.Name, profileDir);
         Directory.CreateDirectory(profileDir);
         await File.WriteAllTextAsync(Path.Combine(profileDir, profileName + ".Arma3Profile"), GenerateArma3Profile(p), ct)
             .ConfigureAwait(false);

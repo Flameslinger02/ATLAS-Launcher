@@ -29,15 +29,28 @@ public sealed class PublicIpService : IPublicIpService
 
     public async Task<string?> GetPublicIpAsync(string? overrideValue, CancellationToken ct = default)
     {
-        if (!string.IsNullOrWhiteSpace(overrideValue)) return overrideValue.Trim();
-        if (_cached is not null) return _cached;
+        if (!string.IsNullOrWhiteSpace(overrideValue))
+        {
+            Log.Debug("Using profile-overridden public IP {Ip}.", overrideValue.Trim());
+            return overrideValue.Trim();
+        }
+        if (_cached is not null)
+        {
+            Log.Debug("Using cached public IP {Ip}.", _cached);
+            return _cached;
+        }
 
         foreach (var url in Echoes)
         {
             try
             {
                 var body = (await Http.GetStringAsync(url, ct).ConfigureAwait(false)).Trim();
-                if (IpV4.IsMatch(body)) return _cached = body;
+                if (IpV4.IsMatch(body))
+                {
+                    Log.Debug("Resolved public IP {Ip} via {Url}.", body, url);
+                    return _cached = body;
+                }
+                Log.Debug("Public-IP echo {Url} returned an unexpected (non-IPv4) response.", url);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { Log.Debug(ex, "Public-IP echo {Url} failed.", url); }

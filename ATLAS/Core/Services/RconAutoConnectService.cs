@@ -34,6 +34,7 @@ public sealed class RconAutoConnectService : IRconAutoConnectService, IDisposabl
 
     public void Start()
     {
+        Log.Debug("RconAutoConnectService: watching server state.");
         // BehaviorSubject, so this also fires for a server that is already running (including one ATLAS
         // re-attached to at startup).
         _subs.Add(_server.StateChanged.Subscribe(s =>
@@ -44,13 +45,17 @@ public sealed class RconAutoConnectService : IRconAutoConnectService, IDisposabl
 
     private async Task TryConnectAsync()
     {
-        if (_connecting) return;
-        if (_rcon.State == RconState.Connected) return;
+        if (_connecting) { Log.Debug("RconAutoConnectService: attempt already in flight; skipping."); return; }
+        if (_rcon.State == RconState.Connected) { Log.Debug("RconAutoConnectService: already connected; skipping."); return; }
 
         var p = _profiles.ActiveProfile;
         // Nothing to connect to without BattlEye and a password — this is the normal case for a profile that
         // does not use RCON, so it is not worth a warning.
-        if (p is not { EnableBattlEye: true } || string.IsNullOrWhiteSpace(p.RconPassword)) return;
+        if (p is not { EnableBattlEye: true } || string.IsNullOrWhiteSpace(p.RconPassword))
+        {
+            Log.Debug("RconAutoConnectService: skipping auto-connect (BattlEye disabled or no RCON password).");
+            return;
+        }
 
         _connecting = true;
         try
@@ -61,8 +66,9 @@ public sealed class RconAutoConnectService : IRconAutoConnectService, IDisposabl
             {
                 await Task.Delay(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 if (_rcon.State == RconState.Connected) return;
-                if (_server.CurrentState != ServerState.Running) return;   // server went away mid-retry
+                if (_server.CurrentState != ServerState.Running) { Log.Debug("RconAutoConnectService: server no longer running mid-retry; giving up."); return; }
 
+                Log.Debug("RconAutoConnectService: attempt {Attempt}/6 on port {Port}.", attempt + 1, p.RconPort);
                 try
                 {
                     if (await _rcon.ConnectAsync("127.0.0.1", p.RconPort, p.RconPassword).ConfigureAwait(false))

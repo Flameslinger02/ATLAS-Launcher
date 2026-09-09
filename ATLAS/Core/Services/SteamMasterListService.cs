@@ -61,13 +61,18 @@ public sealed class SteamMasterListService : ISteamMasterListService
             // the master list under the GAME app id 107410 (233780 is only the server-download app).
             var (status, entry) = await QueryAsync(key, $@"\appid\{Arma3AppId}\gameaddr\{publicIp}", gamePort, ct)
                 .ConfigureAwait(false);
-            if (status == MasterListStatus.Listed || status == MasterListStatus.Unavailable) return (status, entry);
+            if (status == MasterListStatus.Listed || status == MasterListStatus.Unavailable)
+            {
+                Log.Debug("Master-list lookup for {Ip}:{Port} (app-id filtered): {Status}.", publicIp, gamePort, status);
+                return (status, entry);
+            }
 
             // Fallback: query every server Steam knows at this IP (no app-id constraint) and match the port.
             // This self-heals if 107410 were ever wrong — a false "not listed" would otherwise read as Local.
             var (status2, entry2) = await QueryAsync(key, $@"\gameaddr\{publicIp}", gamePort, ct).ConfigureAwait(false);
             if (status2 == MasterListStatus.Listed)
                 Log.Warning("Server matched Steam's list only without the app-id filter — appid {AppId} may be wrong.", Arma3AppId);
+            Log.Debug("Master-list lookup for {Ip}:{Port} (unfiltered fallback): {Status}.", publicIp, gamePort, status2);
             return (status2, entry2);
         }
         catch (OperationCanceledException) { throw; }

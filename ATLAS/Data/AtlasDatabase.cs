@@ -74,6 +74,7 @@ public sealed class AtlasDatabase
                 // v0 -> v1: full schema creation (idempotent).
                 if (currentVersion < 1)
                 {
+                    Log.Debug("Migration step: v0 -> v1 (full schema creation).");
                     await using var create = conn.CreateCommand();
                     create.Transaction = tx;
                     create.CommandText = DatabaseSchema.CreateAllTables;
@@ -83,6 +84,7 @@ public sealed class AtlasDatabase
                 // v1 -> v2: per-profile UPnP toggle + custom mission-folder override.
                 if (currentVersion < 2)
                 {
+                    Log.Debug("Migration step: v1 -> v2 (UPnP toggle + mission-folder override).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -94,6 +96,7 @@ public sealed class AtlasDatabase
                 // v2 -> v3: creator/platform DLC toggles (loaded via -mod= folder names).
                 if (currentVersion < 3)
                 {
+                    Log.Debug("Migration step: v2 -> v3 (creator/platform DLC toggles).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -111,6 +114,7 @@ public sealed class AtlasDatabase
                 // v3 -> v4: requiredBuild, VoN codec type, and server.cfg scripting callbacks.
                 if (currentVersion < 4)
                 {
+                    Log.Debug("Migration step: v3 -> v4 (requiredBuild, VoN codec, server.cfg callbacks).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -130,6 +134,7 @@ public sealed class AtlasDatabase
                 // meant "all clients", so promote existing 1 -> 2 to preserve behaviour.
                 if (currentVersion < 5)
                 {
+                    Log.Debug("Migration step: v4 -> v5 (FilePatching promoted to 3-state).");
                     await using var patch = conn.CreateCommand();
                     patch.Transaction = tx;
                     patch.CommandText = "UPDATE ServerProfiles SET FilePatching = 2 WHERE FilePatching = 1;";
@@ -139,6 +144,7 @@ public sealed class AtlasDatabase
                 // v5 -> v6: basic.cfg max packet size + server.cfg max custom file size.
                 if (currentVersion < 6)
                 {
+                    Log.Debug("Migration step: v5 -> v6 (max packet size + max custom file size).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -150,6 +156,7 @@ public sealed class AtlasDatabase
                 // v6 -> v7: mission flags (auto-select, random order, skip lobby).
                 if (currentVersion < 7)
                 {
+                    Log.Debug("Migration step: v6 -> v7 (mission flags).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -162,6 +169,7 @@ public sealed class AtlasDatabase
                 // v7 -> v8: Arma3Profile granular difficulty grid + AI level + server view distance.
                 if (currentVersion < 8)
                 {
+                    Log.Debug("Migration step: v7 -> v8 (difficulty grid + AI level + view distance).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -198,6 +206,7 @@ public sealed class AtlasDatabase
 
                 if (currentVersion < 9)
                 {
+                    Log.Debug("Migration step: v8 -> v9 (MissionQueue column).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -210,6 +219,7 @@ public sealed class AtlasDatabase
                 // it on wherever client file patching was enabled (FilePatching > 0).
                 if (currentVersion < 10)
                 {
+                    Log.Debug("Migration step: v9 -> v10 (server-side file patching toggle).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -222,6 +232,7 @@ public sealed class AtlasDatabase
                 // and class AntiFlood (all new server.cfg options; defaults preserve existing output).
                 if (currentVersion < 11)
                 {
+                    Log.Debug("Migration step: v10 -> v11 (admin UIDs, idle FPS limit, timeouts, mission whitelist, AntiFlood).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -243,6 +254,7 @@ public sealed class AtlasDatabase
                 // (blank = auto-detect). Not written to any server config.
                 if (currentVersion < 12)
                 {
+                    Log.Debug("Migration step: v11 -> v12 (public IP override column).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -256,6 +268,7 @@ public sealed class AtlasDatabase
                 // (No column is added or dropped — IsServerOnly stays for backward compatibility, unread.)
                 if (currentVersion < 13)
                 {
+                    Log.Debug("Migration step: v12 -> v13 (fold IsServerOnly into EnabledForClient).");
                     await using var fold = conn.CreateCommand();
                     fold.Transaction = tx;
                     fold.CommandText =
@@ -268,6 +281,7 @@ public sealed class AtlasDatabase
                 // options ATLAS never emitted). Migration-only columns — never add these to CreateAllTables.
                 if (currentVersion < 14)
                 {
+                    Log.Debug("Migration step: v13 -> v14 (Arma 3 v2.22 server options + AdvancedOptions block).");
                     await using var alter = conn.CreateCommand();
                     alter.Transaction = tx;
                     alter.CommandText =
@@ -328,6 +342,7 @@ public sealed class AtlasDatabase
                 while (await reader.ReadAsync().ConfigureAwait(false))
                     tables.Add(reader.GetString(0));
             }
+            Log.Debug("ClearAllDataAsync: resolved {Count} user table(s): {Tables}.", tables.Count, string.Join(", ", tables));
 
             // Defer FK enforcement so delete order doesn't matter, all within one transaction.
             await using (var off = conn.CreateCommand())

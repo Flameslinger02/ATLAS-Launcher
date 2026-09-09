@@ -57,10 +57,13 @@ public sealed class MissionDependencyChecker : IMissionDependencyChecker
         if (candidates.Count == 0) return Array.Empty<string>();
 
         var available = BuildAvailableAddonIndex(p);
-        return candidates
+        var unmet = candidates
             .Where(r => !available.Contains(r))
             .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        Log.Debug("Mission dependency pre-flight for '{Profile}': {Required} required addon(s), {Unmet} unmet.",
+            p.Name, candidates.Count, unmet.Count);
+        return unmet;
     }
 
     /// <summary>On-disk paths (pbo file or unpacked folder) of the active + queued missions.</summary>

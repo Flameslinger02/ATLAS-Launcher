@@ -70,6 +70,7 @@ public partial class ConsoleViewModel : BaseViewModel, IDisposable
         if (string.IsNullOrWhiteSpace(dir)) { StatusMessage = "No active profile / server directory."; return; }
         var profilesDir = Path.Combine(dir, "profiles");
         var target = Directory.Exists(profilesDir) ? profilesDir : dir;
+        Log.Debug("ConsoleViewModel: opening RPT folder {Target}.", target);
         try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true }); }
         catch (Exception ex) { Log.Warning(ex, "Failed to open RPT folder."); StatusMessage = "Could not open the RPT folder."; }
     }
@@ -80,12 +81,21 @@ public partial class ConsoleViewModel : BaseViewModel, IDisposable
         if (ServerRpt.Count == 0) { await _dialogs.ShowInfoAsync("Save RPT", "The RPT tail is empty."); return; }
         var path = await _dialogs.SaveFileAsync("Save RPT tail", "Log file|*.log;*.txt", $"server-rpt-{DateTime.Now:yyyyMMdd-HHmmss}.log");
         if (string.IsNullOrWhiteSpace(path)) return;
-        try { await File.WriteAllLinesAsync(path, ServerRpt.ToList()); StatusMessage = "RPT tail saved."; }
+        try
+        {
+            await File.WriteAllLinesAsync(path, ServerRpt.ToList());
+            StatusMessage = "RPT tail saved.";
+            Log.Debug("ConsoleViewModel: RPT tail ({Count} lines) saved to {Path}.", ServerRpt.Count, path);
+        }
         catch (Exception ex) { await _dialogs.ShowErrorAsync("Save failed", ex.Message); }
     }
 
     [RelayCommand]
-    private void ClearServerRpt() => ServerRpt.Clear();
+    private void ClearServerRpt()
+    {
+        Log.Debug("ConsoleViewModel: RPT tail cleared ({Count} lines).", ServerRpt.Count);
+        ServerRpt.Clear();
+    }
 
     /// <summary>Scans the newest RPT on disk for the active profile and opens a grouped known-issue report.</summary>
     [RelayCommand]
@@ -104,6 +114,7 @@ public partial class ConsoleViewModel : BaseViewModel, IDisposable
                 "No .rpt log found yet under the server's profiles folder — run the server at least once first.");
             return;
         }
+        Log.Debug("ConsoleViewModel: analyzing RPT {Rpt}.", rpt);
         try
         {
             var analysis = await _rptAnalyzer.AnalyzeAsync(rpt);
@@ -119,6 +130,9 @@ public partial class ConsoleViewModel : BaseViewModel, IDisposable
 
     private void AppendServerRpt(string line)
     {
+        // Raw per-line server RPT output (analogous to SteamCmdService's raw stdout/stderr logging). RPT
+        // lines can include player join/leave, BE kick/admin notices etc. — may contain player names/GUIDs/IPs.
+        Log.Verbose("Server RPT << {Line}", line);
         ServerRpt.Add(line);
         while (ServerRpt.Count > MaxLogLines) ServerRpt.RemoveAt(0);
     }

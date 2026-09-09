@@ -16,6 +16,8 @@ public sealed class ModDeploymentService : IModDeploymentService
     public async Task DeployModsAsync(ServerProfile profile, IProgress<string> progress, CancellationToken ct)
     {
         var stagingRoot = GetStagingRoot();
+        Log.Debug("Deploying mods for profile '{Profile}': staging root {StagingRoot} -> {ServerDir}.",
+            profile.Name, stagingRoot, profile.ServerDirectory);
         Directory.CreateDirectory(profile.ServerDirectory);
 
         foreach (var mod in profile.Mods.Where(m => m.EnabledForServer))
@@ -39,14 +41,18 @@ public sealed class ModDeploymentService : IModDeploymentService
                 if (await TryMakeJunctionAsync(target, source, ct).ConfigureAwait(false))
                 {
                     progress.Report($"Linked '{mod.Name}' (junction).");
+                    Log.Debug("Deployed '{Name}' via junction: {Source} -> {Target}.", mod.Name, source, target);
                 }
                 else if (TryCreateSymbolicLink(target, source))
                 {
                     progress.Report($"Linked '{mod.Name}' (symlink).");
+                    Log.Debug("Deployed '{Name}' via symlink: {Source} -> {Target}.", mod.Name, source, target);
                 }
                 else
                 {
                     progress.Report($"Copying '{mod.Name}' (links unavailable — enable Developer Mode or run elevated)…");
+                    Log.Debug("Deploying '{Name}' via file copy (junction + symlink both unavailable): {Source} -> {Target}.",
+                        mod.Name, source, target);
                     await CopyDirectoryAsync(source, target, ct).ConfigureAwait(false);
                     progress.Report($"Copied '{mod.Name}'.");
                 }
@@ -89,6 +95,7 @@ public sealed class ModDeploymentService : IModDeploymentService
                     var dest = Path.Combine(keysDir, Path.GetFileName(key));
                     File.Copy(key, dest, overwrite: true);
                     copied++;
+                    Log.Debug("Copied bikey {Key} for mod '{Name}' -> {Dest}.", Path.GetFileName(key), mod.Name, dest);
                 }
                 catch (Exception ex)
                 {

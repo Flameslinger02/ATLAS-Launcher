@@ -109,11 +109,13 @@ public partial class DiscordBotViewModel : BaseViewModel, IDisposable
         {
             c.TokenEncrypted = _secrets.Encrypt(enteredToken.Trim());   // DPAPI; never stored plaintext
             HasSavedToken = true;
+            Log.Debug("Discord bot token updated (value not logged).");
         }
         c.IsEnabled = true;
         IsEnabled = true;
         await _settings.SaveAsync();
 
+        Log.Debug("Discord ConnectAsync: using {TokenSource} token.", string.IsNullOrWhiteSpace(enteredToken) ? "saved" : "newly entered");
         try { StatusMessage = "Connecting..."; await _bot.StartBotAsync(token); StatusMessage = "Connect requested."; }
         catch (Exception ex) { Log.Error(ex, "Discord connect failed."); await _dialogs.ShowErrorAsync("Discord", ex.Message); }
     }
@@ -125,6 +127,7 @@ public partial class DiscordBotViewModel : BaseViewModel, IDisposable
         c.IsEnabled = false;
         IsEnabled = false;
         await _settings.SaveAsync();
+        Log.Debug("Discord bot disconnect requested.");
         await _bot.StopBotAsync();
         StatusMessage = "Disconnected.";
     }
@@ -134,6 +137,7 @@ public partial class DiscordBotViewModel : BaseViewModel, IDisposable
     {
         ApplyToConfig();
         await _settings.SaveAsync();
+        Log.Debug("Discord bot configuration saved.");
         StatusMessage = "Configuration saved.";
     }
 
@@ -147,7 +151,7 @@ public partial class DiscordBotViewModel : BaseViewModel, IDisposable
     [RelayCommand(CanExecute = nameof(IsConnected))]
     private async Task ReRegisterCommands()
     {
-        try { await _bot.ReRegisterCommandsAsync(); StatusMessage = "Slash commands re-registered."; }
+        try { Log.Debug("Re-register slash commands requested from Settings UI."); await _bot.ReRegisterCommandsAsync(); StatusMessage = "Slash commands re-registered."; }
         catch (Exception ex) { await _dialogs.ShowErrorAsync("Discord", ex.Message); }
     }
 
@@ -165,6 +169,8 @@ public partial class DiscordBotViewModel : BaseViewModel, IDisposable
             // Only reflect the saved primary guild; never silently fall back to an arbitrary guild (that would
             // change slash-command registration scope behind the operator's back).
             SelectedGuild = Guilds.FirstOrDefault(g => g.Id == currentPrimary);
+            Log.Debug("RefreshGuildsAsync: {Count} guild(s) loaded; primary guild resolved={Resolved}.",
+                Guilds.Count, SelectedGuild is not null);
         }
         catch (Exception ex) { Log.Debug(ex, "Refresh guilds failed."); }
     }
@@ -174,6 +180,7 @@ public partial class DiscordBotViewModel : BaseViewModel, IDisposable
         if (value is not null)
         {
             _settings.Settings.DiscordBot.PrimaryGuildId = value.Id;
+            Log.Debug("Primary guild changed to {GuildId}.", value.Id);
             _ = _settings.SaveAsync();   // persist the explicit pick immediately
         }
     }
