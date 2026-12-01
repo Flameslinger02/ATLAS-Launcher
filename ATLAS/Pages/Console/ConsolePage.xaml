@@ -118,7 +118,8 @@
                                             Command="{Binding UpdateAtlasCommand}"/>
                                     <ProgressBar Width="120" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
                                                  Minimum="0" Maximum="1" Value="{Binding AtlasProgress}"
-                                                 Visibility="{Binding IsUpdatingAtlas, Converter={StaticResource BoolToVisibility}}"/>
+                                                 IsIndeterminate="{Binding AtlasProgressIndeterminate}"
+                                                 Visibility="{Binding AtlasProgressVisible, Converter={StaticResource BoolToVisibility}}"/>
                                     <TextBlock Text="{Binding AtlasStatus}" VerticalAlignment="Center" Margin="12,0,0,0"
                                                TextTrimming="CharacterEllipsis"
                                                Foreground="{DynamicResource Atlas.Brush.TextSecondary}"/>

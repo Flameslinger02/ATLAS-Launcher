@@ -22,11 +22,13 @@ public sealed class DialogService : IDialogService
     public Task ShowInfoAsync(string title, string message)
         => RunOnUiAsync(() => ShowChoice(title, message, "OK", null));
 
-    public Task<string?> PromptAsync(string title, string label, string defaultValue = "", bool isPassword = false)
-        => RunOnUiAsync(() => ShowPrompt(title, label, defaultValue, isPassword, null));
+    /// <remarks>Cancelling <paramref name="ct"/> closes the box and returns null.</remarks>
+    public Task<string?> PromptAsync(string title, string label, string defaultValue = "", bool isPassword = false,
+        CancellationToken ct = default)
+        => RunOnUiAsync(() => ShowPrompt(title, label, defaultValue, isPassword, null, ct));
 
     public Task<string?> PromptWithValidationAsync(string title, string label, Func<string, string?> validate)
-        => RunOnUiAsync(() => ShowPrompt(title, label, string.Empty, false, validate));
+        => RunOnUiAsync(() => ShowPrompt(title, label, string.Empty, false, validate, default));
 
     public Task<string?> BrowseFileAsync(string title, string filter, string? initialDir = null)
         => RunOnUiAsync<string?>(() =>
@@ -136,8 +138,9 @@ public sealed class DialogService : IDialogService
     }
 
     private static string? ShowPrompt(string title, string label, string defaultValue, bool isPassword,
-        Func<string, string?>? validate)
+        Func<string, string?>? validate, CancellationToken ct)
     {
+        if (ct.IsCancellationRequested) return null;
         var window = BuildWindow(title);
         string? result = null;
 
@@ -196,7 +199,18 @@ public sealed class DialogService : IDialogService
 
         window.Content = WrapInBorder(panel);
         input.Loaded += (_, _) => input.Focus();
-        window.ShowDialog();
+        var closed = false;
+        window.Closed += (_, _) => closed = true;
+        // Cancellation closes the box from any thread; the close runs on the window's own dispatcher.
+        using (ct.Register(() => window.Dispatcher.BeginInvoke(() =>
+               {
+                   if (closed) return;
+                   result = null;
+                   window.Close();
+               })))
+        {
+            window.ShowDialog();
+        }
         return result;
     }
 

@@ -18,6 +18,9 @@ public interface ISteamCmdService
     /// <summary>True when a usable <c>steamcmd.exe</c> exists at the resolved path.</summary>
     Task<bool> IsSteamCmdAvailableAsync();
 
+    /// <summary>True while a SteamCMD run is in progress. ATLAS runs one SteamCMD at a time; a new run waits.</summary>
+    bool IsBusy { get; }
+
     /// <summary>Resolves the full path to <c>steamcmd.exe</c> (configured path if valid, else the default install dir).</summary>
     Task<string> GetSteamCmdPathAsync();
 
@@ -32,10 +35,12 @@ public interface ISteamCmdService
     Task UpdateModAsync(ulong workshopId, string stagingPath, string steamLogin, IProgress<string> progress,
         CancellationToken ct, Func<CancellationToken, Task<string?>>? steamGuardProvider = null);
 
-    /// <summary>Downloads/updates many Workshop items in a single SteamCMD session (one login, one client spin-up).</summary>
+    /// <summary>Downloads/updates many Workshop items in a single SteamCMD session (one login, one client spin-up).
+    /// <paramref name="itemProgress"/>, if given, receives each item's start / success / failure as SteamCMD logs it.</summary>
     Task UpdateModsAsync(IEnumerable<ulong> workshopIds, string stagingPath, string steamLogin,
         IProgress<string> progress, CancellationToken ct,
-        Func<CancellationToken, Task<string?>>? steamGuardProvider = null);
+        Func<CancellationToken, Task<string?>>? steamGuardProvider = null,
+        IProgress<WorkshopItemProgress>? itemProgress = null);
 
     /// <summary>
     /// Returns true when the locally stored mod is at least as new as the Workshop item. Returns true
@@ -76,3 +81,13 @@ public interface ISteamCmdService
     /// </summary>
     Task<bool> TestApiKeyAsync(string apiKey, CancellationToken ct = default);
 }
+
+/// <summary>What happened to one Workshop item during a batch download.</summary>
+public enum WorkshopItemState { Started, Downloading, Succeeded, Failed }
+
+/// <summary>A per-item event parsed from SteamCMD's own logs (<c>console_log.txt</c> / <c>workshop_log.txt</c> /
+/// <c>content_log.txt</c>). Succeeded: <paramref name="Bytes"/> = the item's size from SteamCMD's "Success" line.
+/// Downloading: an ESTIMATE — <paramref name="Bytes"/> = bytes SteamCMD has written to disk since the item's staging
+/// began, of <paramref name="TotalBytes"/> it said it would stage. Failed: <paramref name="Detail"/> = the reason.</summary>
+public sealed record WorkshopItemProgress(ulong WorkshopId, WorkshopItemState State, long? Bytes = null,
+    long? TotalBytes = null, string? Detail = null);

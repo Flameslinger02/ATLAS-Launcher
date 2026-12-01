@@ -10,7 +10,8 @@ public interface IDialogService
     Task<bool> ConfirmAsync(string title, string message, string confirmText = "Yes", string cancelText = "No");
 
     /// <summary>Prompts for a single line of text (or password). Returns null if cancelled.</summary>
-    Task<string?> PromptAsync(string title, string label, string defaultValue = "", bool isPassword = false);
+    Task<string?> PromptAsync(string title, string label, string defaultValue = "", bool isPassword = false,
+        CancellationToken ct = default);
 
     /// <summary>
     /// Prompts for text with live validation. <paramref name="validate"/> returns an error message

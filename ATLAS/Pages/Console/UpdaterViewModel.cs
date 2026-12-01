@@ -50,6 +50,12 @@ public partial class UpdaterViewModel : BaseViewModel
     [ObservableProperty] private bool _isUpdatingAtlas;
     [ObservableProperty] private double _atlasProgress;   // 0..1
 
+    // The bar is shown only while ATLAS is actually working: sliding while checking (no real progress yet),
+    // filling while downloading. It is hidden BEFORE any result dialog, which the command awaits — tying it to
+    // IsUpdatingAtlas kept it animating behind the popup.
+    [ObservableProperty] private bool _atlasProgressVisible;
+    [ObservableProperty] private bool _atlasProgressIndeterminate;
+
     public string CurrentVersionText { get; }
 
     public UpdaterViewModel(ISteamCmdService steam, IArmaInstallLocator arma, ISettingsService settings,
@@ -241,9 +247,12 @@ public partial class UpdaterViewModel : BaseViewModel
         IsUpdatingAtlas = true;
         AtlasProgress = 0;
         AtlasStatus = "Checking for updates…";
+        AtlasProgressIndeterminate = true;
+        AtlasProgressVisible = true;
         try
         {
             var result = await _updates.CheckForUpdateAsync();
+            AtlasProgressVisible = false;          // every branch below may show a dialog first
             if (!string.IsNullOrWhiteSpace(result.LatestVersion)) LatestVersionText = $"v{result.LatestVersion}";
 
             if (result.Error is not null)
@@ -284,6 +293,9 @@ public partial class UpdaterViewModel : BaseViewModel
             }
 
             AtlasStatus = "Downloading…";
+            AtlasProgress = 0;
+            AtlasProgressIndeterminate = false;
+            AtlasProgressVisible = true;
             var progress = new Progress<double>(p => OnUi(() => AtlasProgress = p));
             var path = await _updates.DownloadUpdateAsync(result, progress);
 
@@ -294,10 +306,12 @@ public partial class UpdaterViewModel : BaseViewModel
         {
             Log.Error(ex, "ATLAS self-update failed.");
             AtlasStatus = "Update failed.";
+            AtlasProgressVisible = false;
             await _dialogs.ShowErrorAsync("Update ATLAS", ex.Message);
         }
         finally
         {
+            AtlasProgressVisible = false;
             IsUpdatingAtlas = false;
         }
     }

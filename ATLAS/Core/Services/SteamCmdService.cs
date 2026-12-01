@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -155,7 +156,8 @@ public sealed class SteamCmdService : ISteamCmdService
 
     public async Task UpdateModsAsync(IEnumerable<ulong> workshopIds, string stagingPath, string steamLogin,
         IProgress<string> progress, CancellationToken ct,
-        Func<CancellationToken, Task<string?>>? steamGuardProvider = null)
+        Func<CancellationToken, Task<string?>>? steamGuardProvider = null,
+        IProgress<WorkshopItemProgress>? itemProgress = null)
     {
         var ids = workshopIds.ToList();
         if (ids.Count == 0)
@@ -193,9 +195,126 @@ public sealed class SteamCmdService : ISteamCmdService
         Log.Information("Downloading {Count} Workshop item(s) (app {AppId}) into {Path}.",
             ids.Count, AppConstants.Arma3WorkshopAppId, stagingPath);
         Log.Debug("Workshop item(s) in this batch: {Ids}", string.Join(", ", ids));
-        await RunSteamCmdAsync(args, sink, ct, steamGuardProvider).ConfigureAwait(false);
+        var tracker = itemProgress is null ? null : new WorkshopBatchTracker(itemProgress);
+        await RunSteamCmdAsync(args, sink, ct, steamGuardProvider, tracker).ConfigureAwait(false);
         if (loginRequired) throw new SteamLoginRequiredException();
     }
+
+    /// <summary>
+    /// Turns SteamCMD's own log lines into per-item events (formats VERIFIED from a real 40-item run, 2026-11-30):
+    /// console_log "Downloading item {id} ..." and "Success. Downloaded item {id} to "…" ({n} bytes)";
+    /// workshop_log "Download item {id} result : {result}" (anything but OK = failed); content_log
+    /// "update started : download 0/{x}, …, stage 0/{y}" = bytes the current item will write. SteamCMD logs NO
+    /// progress inside an item, so the Downloading estimate samples the process's disk-write counter every 2 s
+    /// against that stage size (SteamCMD preallocates, so folder sizes are useless for this).
+    /// </summary>
+    private sealed class WorkshopBatchTracker(IProgress<WorkshopItemProgress> sink)
+    {
+        private static readonly Regex Started = new(@"Downloading item (\d+) \.\.\.");
+        private static readonly Regex Succeeded = new(@"Success\. Downloaded item (\d+) .*\((\d+) bytes\)");
+        private static readonly Regex Result = new(@"Download item (\d+) result : (.+)$");
+        private static readonly Regex Stage = new(@"update started : download \d+/\d+,.*stage \d+/(\d+)");
+
+        private readonly object _gate = new();
+        private readonly HashSet<ulong> _failed = new();
+        private Process? _proc;
+        private ulong _current;
+        private long _stage;
+        private ulong _writesAtStage;
+        // content_log and console_log are read by separate watchers, so the next item's stage line can be processed
+        // before its "Downloading item" line (16 of 17 were within the same second in a real run). The stage line
+        // names no item, so one that can't belong to the current item is held here until the next item starts.
+        private long _pendingStage;
+        private ulong _pendingWrites;
+
+        public void Attach(Process proc, CancellationToken ct)
+        {
+            lock (_gate) _proc = proc;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (!ct.IsCancellationRequested)
+                    {
+                        await Task.Delay(2000, ct).ConfigureAwait(false);
+                        Sample();
+                    }
+                }
+                catch (OperationCanceledException) { /* run finished */ }
+                catch (Exception ex) { Log.Debug(ex, "Workshop progress sampler stopped."); }
+            }, CancellationToken.None);
+        }
+
+        public void OnLogLine(string log, string line)
+        {
+            Match m;
+            if (log == "console_log" && (m = Succeeded.Match(line)).Success)
+            {
+                var id = ulong.Parse(m.Groups[1].Value);
+                lock (_gate) { if (_current == id) { _current = 0; _stage = 0; } }
+                sink.Report(new WorkshopItemProgress(id, WorkshopItemState.Succeeded, long.Parse(m.Groups[2].Value)));
+            }
+            else if (log == "console_log" && (m = Started.Match(line)).Success)
+            {
+                var id = ulong.Parse(m.Groups[1].Value);
+                lock (_gate)
+                {
+                    _current = id;
+                    _stage = _pendingStage;
+                    _writesAtStage = _pendingWrites;
+                    _pendingStage = 0;
+                }
+                sink.Report(new WorkshopItemProgress(id, WorkshopItemState.Started));
+            }
+            else if (log == "workshop_log" && (m = Result.Match(line)).Success)
+            {
+                var id = ulong.Parse(m.Groups[1].Value);
+                var result = m.Groups[2].Value.Trim();
+                if (result.Equals("OK", StringComparison.OrdinalIgnoreCase)) return;
+                bool first;
+                lock (_gate) first = _failed.Add(id);
+                if (first) sink.Report(new WorkshopItemProgress(id, WorkshopItemState.Failed, Detail: result));
+            }
+            else if (log == "content_log" && (m = Stage.Match(line)).Success)
+            {
+                var stage = long.Parse(m.Groups[1].Value);
+                lock (_gate)
+                {
+                    var writes = _proc is null ? 0 : WriteBytes(_proc);
+                    // The current item already has its stage (or none is running): this line is the next item's.
+                    if (_current == 0 || _stage > 0) { _pendingStage = stage; _pendingWrites = writes; }
+                    else { _stage = stage; _writesAtStage = writes; }
+                }
+            }
+        }
+
+        private void Sample()
+        {
+            ulong id; long stage; ulong start; Process? proc;
+            lock (_gate) { id = _current; stage = _stage; start = _writesAtStage; proc = _proc; }
+            if (id == 0 || stage <= 0 || proc is null) return;
+            var now = WriteBytes(proc);
+            if (now == 0) return;   // counter unavailable (process gone)
+            var written = now > start ? (long)(now - start) : 0;
+            sink.Report(new WorkshopItemProgress(id, WorkshopItemState.Downloading, Math.Min(written, stage), stage));
+        }
+
+        private static ulong WriteBytes(Process proc)
+        {
+            try { return GetProcessIoCounters(proc.Handle, out var c) ? c.WriteTransferCount : 0; }
+            catch { return 0; }
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+        public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetProcessIoCounters(IntPtr hProcess, out IoCounters counters);
 
     // ------------------------------------------------------------------ staleness
 
@@ -264,14 +383,13 @@ public sealed class SteamCmdService : ISteamCmdService
             progress.Report(line);
         });
 
-        // Bound the run so a prompt SteamCMD can't surface through the pipe can't hang us forever.
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromMinutes(3));
-
+        // Bound the run so a prompt SteamCMD can't surface through the pipe can't hang us forever. The limit
+        // starts once SteamCMD actually runs: waiting behind another SteamCMD task must not time the login out.
         Log.Information("Logging in to Steam as {User} via SteamCMD.", username);  // password is never logged
         try
         {
-            await RunSteamCmdAsync(args, sink, timeoutCts.Token, steamGuardProvider).ConfigureAwait(false);
+            await RunSteamCmdAsync(args, sink, ct, steamGuardProvider, runTimeout: TimeSpan.FromMinutes(3))
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -492,8 +610,14 @@ public sealed class SteamCmdService : ISteamCmdService
     /// approving one request didn't complete the run ATLAS was waiting on.</summary>
     private static readonly SemaphoreSlim RunGate = new(1, 1);
 
+    /// <inheritdoc/>
+    public bool IsBusy => RunGate.CurrentCount == 0;
+
+    /// <param name="runTimeout">Optional limit on the SteamCMD run itself. It starts only once this run holds
+    /// <see cref="RunGate"/>, so time spent queued behind another run never counts against it.</param>
     private async Task RunSteamCmdAsync(IReadOnlyList<string> args, IProgress<string> progress, CancellationToken ct,
-        Func<CancellationToken, Task<string?>>? steamGuardProvider)
+        Func<CancellationToken, Task<string?>>? steamGuardProvider, WorkshopBatchTracker? tracker = null,
+        TimeSpan? runTimeout = null)
     {
         if (!await RunGate.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
         {
@@ -503,7 +627,9 @@ public sealed class SteamCmdService : ISteamCmdService
         }
         try
         {
-            await RunSteamCmdCoreAsync(args, progress, ct, steamGuardProvider).ConfigureAwait(false);
+            using var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            if (runTimeout is { } limit) runCts.CancelAfter(limit);
+            await RunSteamCmdCoreAsync(args, progress, runCts.Token, steamGuardProvider, tracker).ConfigureAwait(false);
         }
         finally
         {
@@ -512,7 +638,7 @@ public sealed class SteamCmdService : ISteamCmdService
     }
 
     private async Task RunSteamCmdCoreAsync(IReadOnlyList<string> args, IProgress<string> progress, CancellationToken ct,
-        Func<CancellationToken, Task<string?>>? steamGuardProvider)
+        Func<CancellationToken, Task<string?>>? steamGuardProvider, WorkshopBatchTracker? tracker)
     {
         var exePath = await GetSteamCmdPathAsync().ConfigureAwait(false);
         if (!File.Exists(exePath))
@@ -539,6 +665,12 @@ public sealed class SteamCmdService : ISteamCmdService
         var consoleLogStart = TryGetLength(consoleLog);
         var connectionLog = Path.Combine(psi.WorkingDirectory, "logs", "connection_log.txt");
         var connectionLogStart = TryGetLength(connectionLog);
+        // Copied into the ATLAS log at Debug (user choice, 2026-11-30) so a sent ATLAS log shows what SteamCMD
+        // recorded per Workshop item, without asking the user to dig SteamCMD's own logs out of AppData.
+        var mirrored = new[] { "workshop_log.txt", "content_log.txt" }
+            .Select(f => (Name: Path.GetFileNameWithoutExtension(f), Path: Path.Combine(psi.WorkingDirectory, "logs", f)))
+            .Select(m => (m.Name, m.Path, Start: TryGetLength(m.Path)))
+            .ToList();
 
         // ERROR / ⚠ lines can now arrive from both the pipe and the log file — report each once per run.
         var reported = new ConcurrentDictionary<string, byte>();
@@ -558,11 +690,18 @@ public sealed class SteamCmdService : ISteamCmdService
         // Read stderr line-by-line (Guard prompts come on stdout, so line buffering is fine here).
         var stderrTask = PumpStderrAsync(proc, once, ct);
         // Read stdout as a raw char stream so the no-newline Guard prompt is detected.
-        var stdoutTask = PumpStdoutAsync(proc, once, ct, steamGuardProvider);
+        // Cancelled as soon as SteamCMD exits (finally below) or the run is cancelled. It also closes an open Steam
+        // Guard box: otherwise a box left open after SteamCMD exited (phone approval, timeout, Cancel) kept the
+        // stdout pump, and with it the one-at-a-time RunGate, waiting until the user dismissed it.
         using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var watchTask = Task.WhenAll(
-            WatchConsoleLogAsync(proc, consoleLog, consoleLogStart, once, watchCts.Token),
-            WatchConnectionLogAsync(connectionLog, connectionLogStart, once, watchCts.Token));
+        var stdoutTask = PumpStdoutAsync(proc, once, ct, steamGuardProvider, watchCts.Token);
+        tracker?.Attach(proc, watchCts.Token);
+        var watchTask = Task.WhenAll(new[]
+            {
+                WatchConsoleLogAsync(proc, consoleLog, consoleLogStart, once, watchCts.Token, tracker),
+                WatchConnectionLogAsync(connectionLog, connectionLogStart, once, watchCts.Token),
+            }
+            .Concat(mirrored.Select(m => MirrorLogAsync(m.Name, m.Path, m.Start, watchCts.Token, tracker))));
 
         try
         {
@@ -596,9 +735,10 @@ public sealed class SteamCmdService : ISteamCmdService
     /// <c>password:</c> prompt (no cached login) — reported with <see cref="NotLoggedInMessage"/> so callers raise
     /// their usual "log in first" flow.</summary>
     private static async Task WatchConsoleLogAsync(Process proc, string logPath, long offset, IProgress<string> progress,
-        CancellationToken ct)
+        CancellationToken ct, WorkshopBatchTracker? tracker = null)
     {
         var stopped = false;
+        var inputClosed = false;
         try
         {
             await TailNewLinesAsync(logPath, offset,
@@ -606,6 +746,17 @@ public sealed class SteamCmdService : ISteamCmdService
                 {
                     if (IsFiveCharCode(line)) return;          // never log an echoed Steam Guard code
                     Log.Verbose("SteamCMD console_log: {Line}", line);
+                    tracker?.OnLogLine("console_log", line);
+                    // SteamCMD is shutting down: nothing more can be typed. Seen 2026-11-30: after a phone-approved
+                    // login it logged "Unloading Steam API... OK" yet only exited 16 s later — most likely a code
+                    // prompt still waiting on its input, released when the user answered the code box. Closing
+                    // input here lets it exit straight away now that the notice no longer opens a code box.
+                    if (!inputClosed && line.TrimStart().StartsWith("Unloading Steam API", StringComparison.OrdinalIgnoreCase))
+                    {
+                        inputClosed = true;
+                        try { proc.StandardInput.Close(); } catch { /* already closed */ }
+                        Log.Debug("SteamCMD is shutting down; closed its input so a pending prompt can't hold it open.");
+                    }
                     var t = line.TrimStart();
                     if (t.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase) ||
                         t.StartsWith("Retrying", StringComparison.OrdinalIgnoreCase))
@@ -677,6 +828,26 @@ public sealed class SteamCmdService : ISteamCmdService
         catch (Exception ex) { Log.Debug(ex, "SteamCMD connection_log watcher stopped early."); }
     }
 
+    /// <summary>Copies each new line of a SteamCMD log file into the ATLAS log at Debug as
+    /// <c>SteamCMD {name}: …</c> for the length of the run.</summary>
+    private static async Task MirrorLogAsync(string name, string logPath, long offset, CancellationToken ct,
+        WorkshopBatchTracker? tracker = null)
+    {
+        try
+        {
+            await TailNewLinesAsync(logPath, offset,
+                line =>
+                {
+                    Log.Debug("SteamCMD {LogName}: {Line}", name, line);
+                    tracker?.OnLogLine(name, line);
+                    return Task.CompletedTask;
+                },
+                _ => Task.CompletedTask,
+                ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) { Log.Debug(ex, "SteamCMD {LogName} mirror stopped early.", name); }
+    }
+
     /// <summary>Polls a SteamCMD log file every 500 ms from <paramref name="offset"/>, calling
     /// <paramref name="onLine"/> for each new complete line (timestamp prefix removed, blank lines skipped) and
     /// <paramref name="onPartial"/> with the trailing line that has no newline yet. When cancelled (SteamCMD has
@@ -739,7 +910,7 @@ public sealed class SteamCmdService : ISteamCmdService
     }
 
     private static async Task PumpStdoutAsync(Process proc, IProgress<string> progress, CancellationToken ct,
-        Func<CancellationToken, Task<string?>>? steamGuardProvider)
+        Func<CancellationToken, Task<string?>>? steamGuardProvider, CancellationToken guardCt)
     {
         var reader = proc.StandardOutput;
         var buffer = new char[1024];
@@ -778,8 +949,10 @@ public sealed class SteamCmdService : ISteamCmdService
                     rolling.Clear();
                     line.Clear();
                     progress.Report("Steam Guard code required…");
-                    var code = await steamGuardProvider(ct).ConfigureAwait(false);
-                    if (!string.IsNullOrEmpty(code))
+                    string? code;
+                    try { code = await steamGuardProvider(guardCt).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { code = null; }
+                    if (!string.IsNullOrEmpty(code) && !guardCt.IsCancellationRequested)
                     {
                         await proc.StandardInput.WriteLineAsync(code).ConfigureAwait(false);
                         await proc.StandardInput.FlushAsync().ConfigureAwait(false);
@@ -867,11 +1040,16 @@ public sealed class SteamCmdService : ISteamCmdService
 
     private static bool IsSteamGuardPrompt(string text)
     {
-        foreach (var token in SteamGuardPrompts)
-        {
-            if (text.Contains(token, StringComparison.OrdinalIgnoreCase)) return true;
-        }
-        return false;
+        if (!SteamGuardPrompts.Any(token => text.Contains(token, StringComparison.OrdinalIgnoreCase))) return false;
+
+        // The mobile-approval notice ("This account is protected by a Steam Guard mobile authenticator. Please
+        // confirm the login in the Steam Mobile app on your phone.", seen 2026-11-30) mentions "Steam Guard" but asks
+        // for no input. SteamCMD holds stdout back, so it arrived after the user had approved and popped a pointless
+        // code box. Only treat it as a prompt if SteamCMD then actually asks for a code.
+        if (text.Contains("confirm the login in the Steam Mobile app", StringComparison.OrdinalIgnoreCase) &&
+            !text.TrimEnd().EndsWith("code:", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return true;
     }
 
     private static bool IsPasswordPrompt(string text)

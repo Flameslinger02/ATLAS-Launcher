@@ -28,6 +28,16 @@ public sealed class ServerMaintenanceService : IServerMaintenanceService
 
         // Stop first so SteamCMD can replace the server exe / mod files without file locks, and so mod
         // (re)deployment on the next launch links the freshly-updated content.
+        // ATLAS runs one SteamCMD at a time. Wait for any other run (e.g. a Mods-page download) to finish BEFORE
+        // stopping the server, so the server isn't left down while this update sits in the queue.
+        if (_steamCmd.IsBusy)
+        {
+            Say("Another SteamCMD task is running — waiting for it to finish before stopping the server…");
+            Log.Information("UpdateAndRestartAsync('{Profile}'): waiting for another SteamCMD run before stopping the server.",
+                profile.Name);
+            while (_steamCmd.IsBusy) await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+        }
+
         var wasRunning = _server.CurrentState == ServerState.Running;
         Log.Debug("UpdateAndRestartAsync('{Profile}'): server state before update = {State}.", profile.Name, _server.CurrentState);
         if (wasRunning)

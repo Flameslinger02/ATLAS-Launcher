@@ -198,6 +198,66 @@
     <Style TargetType="ComboBox" BasedOn="{StaticResource Atlas.ComboBox}"/>
 
     <!-- ============================================================
+         Progress bar: flat track + accent fill. Replaces the MaterialDesign default, whose
+         appear animation grew a thin bar uniformly from nothing — it looked broken whenever an
+         operation had no real progress yet (e.g. "Checking for updates…"). Determinate = the
+         fill tracks Value; IsIndeterminate = a segment sliding across the track.
+         ============================================================ -->
+    <Style x:Key="Atlas.ProgressBar" TargetType="ProgressBar">
+        <Setter Property="Foreground" Value="{DynamicResource Atlas.Brush.Accent}"/>
+        <Setter Property="Background" Value="{DynamicResource Atlas.Brush.SurfaceRaised}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Height" Value="6"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="3"
+                            ClipToBounds="True">
+                        <Grid>
+                            <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}"
+                                    CornerRadius="3" HorizontalAlignment="Left"/>
+                            <!-- Indeterminate: a 30%-wide window of the fill, slid across via the mask's
+                                 RelativeTransform (relative units, so it works at any bar width). -->
+                            <Rectangle x:Name="Slider" Fill="{TemplateBinding Foreground}" Visibility="Collapsed">
+                                <Rectangle.OpacityMask>
+                                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                        <LinearGradientBrush.RelativeTransform>
+                                            <TranslateTransform X="-0.7"/>
+                                        </LinearGradientBrush.RelativeTransform>
+                                        <GradientStop Color="Transparent" Offset="0.35"/>
+                                        <GradientStop Color="Black" Offset="0.35"/>
+                                        <GradientStop Color="Black" Offset="0.65"/>
+                                        <GradientStop Color="Transparent" Offset="0.65"/>
+                                    </LinearGradientBrush>
+                                </Rectangle.OpacityMask>
+                            </Rectangle>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsIndeterminate" Value="True">
+                            <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="Slider" Property="Visibility" Value="Visible"/>
+                            <Trigger.EnterActions>
+                                <BeginStoryboard x:Name="Slide">
+                                    <Storyboard RepeatBehavior="Forever">
+                                        <DoubleAnimation Storyboard.TargetName="Slider"
+                                                         Storyboard.TargetProperty="(Rectangle.OpacityMask).(Brush.RelativeTransform).(TranslateTransform.X)"
+                                                         From="-0.7" To="0.7" Duration="0:0:1.4"/>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <StopStoryboard BeginStoryboardName="Slide"/>
+                            </Trigger.ExitActions>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="ProgressBar" BasedOn="{StaticResource Atlas.ProgressBar}"/>
+
+    <!-- ============================================================
          App-wide DataGrid column styling: black column edges, a sort-direction
          arrow, a resize gripper, and tight cells with a selection highlight.
          Applies to every DataGrid so all tables look consistent.

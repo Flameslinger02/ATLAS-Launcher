@@ -459,20 +459,28 @@ public partial class ModsViewModel : BaseViewModel
         if (!string.Equals(root, dir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
             progress.Report($"(Resolved to Steam root: {root})");
 
-        // SteamCMD prints nothing per Workshop item until it finishes, so report how much has arrived on disk.
+        // SteamCMD prints nothing inside a Workshop item, so print a status line every 5 s (user choice: a new line
+        // each time) from the per-item events SteamCMDService parses out of SteamCMD's own logs.
+        var names = Library.Where(r => r.WorkshopId > 0).GroupBy(r => r.WorkshopId)
+            .ToDictionary(g => g.Key, g => g.First().Name);
+        var sizes = Library.Where(r => r.WorkshopId > 0).GroupBy(r => r.WorkshopId)
+            .ToDictionary(g => g.Key, g => (long)g.First().Mod.SteamFileSize);
+        var status = new DownloadStatus(ids, names, sizes);
+        var itemProgress = new InlineItemProgress(status.Apply);
+
         using var pollCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        // Off the UI thread: sizing a multi-GB mod folder walks thousands of files.
-        var poll = Task.Run(() => PollDownloadProgressAsync(root, ids, progress, pollCts.Token));
+        var poll = PrintDownloadStatusAsync(status, progress, pollCts.Token);
         try
         {
-            await _steam.UpdateModsAsync(ids, root, login, progress, ct, SteamGuardAsync);
+            await _steam.UpdateModsAsync(ids, root, login, progress, ct, SteamGuardAsync, itemProgress);
         }
         catch (SteamLoginRequiredException)
         {
             progress.Report("Steam session missing or expired — logging in…");
             if (!await DoSteamLoginAsync(ct))
                 throw new InvalidOperationException("A Steam login is required to download mods.");
-            await _steam.UpdateModsAsync(ids, root, _steam.GetSavedUsername() ?? login, progress, ct, SteamGuardAsync);
+            await _steam.UpdateModsAsync(ids, root, _steam.GetSavedUsername() ?? login, progress, ct, SteamGuardAsync,
+                itemProgress);
         }
         finally
         {
@@ -481,58 +489,97 @@ public partial class ModsViewModel : BaseViewModel
         }
     }
 
-    /// <summary>Every 5 s, reports the data received so far for this batch, measured on disk: SteamCMD stages each
-    /// item in <c>steamapps\workshop\downloads\107410\&lt;id&gt;</c> and/or writes into <c>content\107410\&lt;id&gt;</c>.
-    /// Per item it counts the larger of the staging folder's peak size and the content folder's growth since the
-    /// start (so a finished item whose staging folder was cleaned up keeps counting, and an update counts only what
-    /// changed). Only reports when the figure changes.</summary>
-    private static async Task PollDownloadProgressAsync(string root, IReadOnlyList<ulong> ids, IProgress<string> progress,
+    private static async Task PrintDownloadStatusAsync(DownloadStatus status, IProgress<string> progress,
         CancellationToken ct)
     {
-        var workshop = Path.Combine(root, "steamapps", "workshop");
-        string Staging(ulong id) => Path.Combine(workshop, "downloads", AppConstants.Arma3WorkshopAppId, id.ToString());
-        string Content(ulong id) => Path.Combine(workshop, "content", AppConstants.Arma3WorkshopAppId, id.ToString());
-
-        var contentStart = ids.ToDictionary(id => id, id => FolderSize(Content(id)));
-        var stagingPeak = ids.ToDictionary(id => id, _ => 0L);
-        var lastText = string.Empty;
         try
         {
             while (true)
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), ct);
-                long total = 0;
-                var active = 0;
-                foreach (var id in ids)
-                {
-                    var staging = FolderSize(Staging(id));
-                    if (staging > 0) active++;
-                    stagingPeak[id] = Math.Max(stagingPeak[id], staging);
-                    var growth = Math.Max(0, FolderSize(Content(id)) - contentStart[id]);
-                    total += Math.Max(stagingPeak[id], growth);
-                }
-                var text = $"  … {FormatSize(total)} received so far ({active} of {ids.Count} item(s) downloading now)";
-                if (text == lastText) continue;
-                lastText = text;
+                var text = status.Describe();
                 progress.Report(text);
-                Log.Debug("Download progress: {Bytes} bytes, {Active} active of {Count}.", total, active, ids.Count);
+                Log.Debug("Download status: {Status}", text.Trim());
             }
         }
         catch (OperationCanceledException) { /* download finished or cancelled */ }
-        catch (Exception ex) { Log.Debug(ex, "Download progress polling stopped."); }
     }
 
-    private static long FolderSize(string path)
+    /// <summary>Thread-safe running state of one batch download, fed by <see cref="WorkshopItemProgress"/> events
+    /// (which arrive on background threads).</summary>
+    private sealed class DownloadStatus(IReadOnlyList<ulong> ids, IReadOnlyDictionary<ulong, string> names,
+        IReadOnlyDictionary<ulong, long> sizes)
     {
-        try
+        private readonly object _gate = new();
+        private readonly DateTime _start = DateTime.UtcNow;
+        private readonly HashSet<ulong> _done = new();
+        private readonly HashSet<ulong> _failed = new();
+        private readonly long _totalBytes = ids.Distinct().Sum(id => sizes.TryGetValue(id, out var s) ? s : 0L);
+        private long _doneBytes;
+        private ulong _current;
+        private DateTime _currentSince;
+        private long? _currentWritten, _currentTotal;
+
+        public void Apply(WorkshopItemProgress e)
         {
-            if (!Directory.Exists(path)) return 0;
-            return new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f =>
+            lock (_gate)
             {
-                try { return f.Length; } catch { return 0L; }
-            });
+                switch (e.State)
+                {
+                    case WorkshopItemState.Started:
+                        _current = e.WorkshopId; _currentSince = DateTime.UtcNow;
+                        _currentWritten = _currentTotal = null;
+                        break;
+                    case WorkshopItemState.Downloading when e.WorkshopId == _current:
+                        _currentWritten = e.Bytes; _currentTotal = e.TotalBytes;
+                        break;
+                    case WorkshopItemState.Succeeded:
+                        if (_done.Add(e.WorkshopId)) _doneBytes += e.Bytes ?? 0;
+                        if (_current == e.WorkshopId) _current = 0;
+                        break;
+                    case WorkshopItemState.Failed:
+                        _failed.Add(e.WorkshopId);
+                        if (_current == e.WorkshopId) _current = 0;
+                        break;
+                }
+            }
         }
-        catch { return 0; }
+
+        public string Describe()
+        {
+            lock (_gate)
+            {
+                var sb = new System.Text.StringBuilder("  … ");
+                sb.Append($"{_done.Count} of {ids.Count} done");
+                if (_totalBytes > 0) sb.Append($" ({FormatSize(_doneBytes)} of {FormatSize(_totalBytes)})");
+                if (_failed.Count > 0) sb.Append($", {_failed.Count} failed");
+                if (_current != 0)
+                {
+                    var name = names.TryGetValue(_current, out var n) ? n : _current.ToString();
+                    sb.Append($" · now: {name}");
+                    if (_currentTotal is > 0 && _currentWritten is { } w)
+                        sb.Append($" ~{Math.Min(99, w * 100 / _currentTotal.Value)}% of {FormatSize(_currentTotal.Value)}");
+                    else if (sizes.TryGetValue(_current, out var s) && s > 0)
+                        sb.Append($" ({FormatSize(s)})");
+                    sb.Append($", {FormatElapsed(DateTime.UtcNow - _currentSince)}");
+                }
+                else if (_done.Count + _failed.Count == 0)
+                {
+                    sb.Append(" · starting SteamCMD / logging in");
+                }
+                sb.Append($" · {FormatElapsed(DateTime.UtcNow - _start)} total");
+                return sb.ToString();
+            }
+        }
+
+        private static string FormatElapsed(TimeSpan t) =>
+            t.TotalHours >= 1 ? $"{(int)t.TotalHours}h {t.Minutes}m" : t.TotalMinutes >= 1 ? $"{t.Minutes}m {t.Seconds}s" : $"{t.Seconds}s";
+    }
+
+    /// <summary>IProgress that runs inline on the reporting thread (DownloadStatus does its own locking).</summary>
+    private sealed class InlineItemProgress(Action<WorkshopItemProgress> apply) : IProgress<WorkshopItemProgress>
+    {
+        public void Report(WorkshopItemProgress value) => apply(value);
     }
 
     private static string FormatSize(long bytes) =>
@@ -621,7 +668,7 @@ public partial class ModsViewModel : BaseViewModel
         var code = await _dialogs.PromptAsync("Steam Guard",
             "Enter the 5-character Steam Guard code: Steam mobile app → Steam Guard tab (it changes every 30 s), " +
             "or the code Steam emailed you. Approving the sign-in in the app also works — then leave this empty.",
-            string.Empty);
+            string.Empty, ct: ct);
         return string.IsNullOrWhiteSpace(code) ? null : code.Trim();
     }
 

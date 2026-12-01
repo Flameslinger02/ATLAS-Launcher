@@ -2,6 +2,38 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.16] — 2026-11-30
+
+### Fixed
+- **Mod download progress was wrong.** SteamCMD reserves each mod's full size on disk before it downloads it,
+  so the old "done" count and GB figure jumped around (0 of 40, then 1 of 40, then back) and sizes appeared
+  long before anything had downloaded. ATLAS now reads SteamCMD's own per-mod log lines, so a mod only counts
+  as done once SteamCMD says it finished, and failed mods are counted separately.
+- **The Steam Guard code box appeared even after you approved the sign-in on your phone.** The "confirm the
+  login in the Steam Mobile app" notice no longer opens the code box; it only opens if SteamCMD then actually
+  asks for a code.
+- **SteamCMD could stay open after it had finished** while waiting on a leftover code prompt. ATLAS now closes
+  SteamCMD's input as soon as SteamCMD has shut down Steam.
+- The update-check progress bar kept animating after the "update available" or "up to date" message had
+  already appeared. It now disappears as soon as the check finishes.
+- **A Steam login queued behind a mod download could fail with "Login timed out"** without ever reaching
+  Steam. The 3-minute login limit now starts only once SteamCMD actually runs.
+- **An open Steam Guard code box could hold up every other SteamCMD task** after SteamCMD had already
+  finished (phone approval, timeout or Cancel) until you closed it. The box now closes by itself when the
+  SteamCMD run ends.
+- **Scheduled Update & Restart stopped the server and then waited for another SteamCMD task**, such as a mod
+  download from the Mods page, leaving the server down meanwhile. It now waits for that task to finish
+  before stopping the server.
+
+### Changed
+- **Mod download status line**, printed as a new line every 5 seconds: how many mods are done of the total,
+  GB done of the total, how many failed, the mod currently downloading with an estimated percentage and how
+  long it has been running, and the total time. The percentage is an estimate from how much SteamCMD has
+  written to disk; it stops at 99% until SteamCMD confirms the mod finished.
+- Progress bars have a new look, and the "checking" bar now slides instead of filling.
+- SteamCMD's `workshop_log` and `content_log` are copied into the ATLAS log at Debug level, so they show on
+  the Console page and in logs you send for support.
+
 ## [0.4.15] — 2026-11-30
 
 ### Fixed
