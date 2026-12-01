@@ -2,6 +2,17 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.18] — 2026-11-30
+
+### Fixed
+- **Browsing for the mission folder showed no missions.** The folder picker Windows provides can't show
+  files, so your .pbo missions looked missing. Browse now opens a picker that shows .pbo files and unpacked
+  missions' mission.sqm. Pick any mission and its folder is used, or open a folder and press Open without
+  picking a file to use that folder.
+- **Unlisted Workshop mods still showed as "Workshop 1234567890".** Steam doesn't give out the names of
+  unlisted or private items, so ATLAS now reads the name from the downloaded mod's own files (meta.cpp or
+  mod.cpp) before asking Steam. The Mods page library list now fills in these names too.
+
 ## [0.4.17] — 2026-11-30
 
 ### Fixed

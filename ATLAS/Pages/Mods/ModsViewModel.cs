@@ -94,6 +94,7 @@ public partial class ModsViewModel : BaseViewModel
                     : "—";
                 Library.Add(new ModLibraryRow(m, usedBy, StatusFor(m)));
             }
+            _ = ResolvePlaceholderNamesAsync();
 
             // Refresh the deploy-target list, preserving the current selection (falling back to active/first).
             var selectedId = TargetProfile?.Id;
@@ -670,6 +671,17 @@ public partial class ModsViewModel : BaseViewModel
             "or the code Steam emailed you. Approving the sign-in in the app also works — then leave this empty.",
             string.Empty, ct: ct);
         return string.IsNullOrWhiteSpace(code) ? null : code.Trim();
+    }
+
+    /// <summary>Replaces "Workshop {id}" placeholder names in the library grid with real titles (library, the
+    /// downloaded mod's meta.cpp / mod.cpp, then the Steam Workshop). Titles are saved by the resolver.</summary>
+    private async Task ResolvePlaceholderNamesAsync()
+    {
+        var rows = Library.Where(r => r.Mod.HasPlaceholderName).ToList();
+        if (rows.Count == 0) return;
+        var names = await _library.ResolveWorkshopNamesAsync(rows.Select(r => r.Mod.WorkshopId));
+        foreach (var row in rows)
+            if (names.TryGetValue(row.Mod.WorkshopId, out var title)) row.SetName(title);
     }
 
     private async Task<bool> EnsureSteamCmdAsync()

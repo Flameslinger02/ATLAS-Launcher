@@ -442,13 +442,35 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
         var start = !string.IsNullOrWhiteSpace(Profile.MissionDirectory)
             ? Profile.MissionDirectory
             : (string.IsNullOrWhiteSpace(Profile.ServerDirectory) ? null : Profile.ServerDirectory);
-        var path = await _dialogs.BrowseFolderAsync("Select the mission folder", start);
+        var picked = await _dialogs.BrowseFileOrFolderAsync(
+            "Select the mission folder — pick any mission in it, or open the folder and press Open",
+            "Arma 3 missions (*.pbo; mission.sqm)|*.pbo;mission.sqm|All files (*.*)|*.*", start);
+        var path = MissionFolderFromPick(picked);
+        Log.Debug("BrowseMissionDir: picked '{Picked}' → mission folder '{Path}'.", picked, path);
         if (path is not null)
         {
             Profile.MissionDirectory = path;
             OnPropertyChanged(nameof(Profile));
             await ReloadMissionsAsync();
         }
+    }
+
+    /// <summary>Maps what was picked in the mission Browse to the folder that HOLDS the missions: a .pbo (or any file)
+    /// → its folder; an unpacked mission's mission.sqm → the folder above the mission; a folder → itself, unless it
+    /// is an unpacked mission (has a mission.sqm), then the folder above it.</summary>
+    internal static string? MissionFolderFromPick(string? picked)
+    {
+        if (string.IsNullOrWhiteSpace(picked)) return null;
+        if (File.Exists(picked))
+        {
+            var dir = Path.GetDirectoryName(picked);
+            return Path.GetFileName(picked).Equals("mission.sqm", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetDirectoryName(dir) ?? dir
+                : dir;
+        }
+        if (Directory.Exists(picked) && File.Exists(Path.Combine(picked, "mission.sqm")))
+            return Path.GetDirectoryName(picked.TrimEnd('\\', '/')) ?? picked;
+        return picked;
     }
 
     // ===================================================================== Extensions

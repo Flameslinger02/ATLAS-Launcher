@@ -31,6 +31,10 @@ public interface IDialogService
     /// <summary>Opens a folder picker. Returns the selected path or null if cancelled.</summary>
     Task<string?> BrowseFolderAsync(string title, string? initialDir = null);
 
+    /// <summary>A file picker that shows files (unlike the folder picker) but can also choose a folder: pick a file to
+    /// get its path, or open a folder and press Open without picking a file to get that folder's path.</summary>
+    Task<string?> BrowseFileOrFolderAsync(string title, string filter, string? initialDir = null);
+
     /// <summary>Opens a save-file picker. Returns the chosen path or null if cancelled.</summary>
     Task<string?> SaveFileAsync(string title, string filter, string defaultFileName = "");
 

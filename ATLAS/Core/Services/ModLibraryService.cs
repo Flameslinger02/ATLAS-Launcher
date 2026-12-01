@@ -11,11 +11,41 @@ public sealed class ModLibraryService : IModLibraryService
 {
     private readonly AtlasDatabase _db;
     private readonly ISteamCmdService _steam;
+    private readonly ISettingsService _settings;
 
-    public ModLibraryService(AtlasDatabase db, ISteamCmdService steam)
+    public ModLibraryService(AtlasDatabase db, ISteamCmdService steam, ISettingsService settings)
     {
         _db = db;
         _steam = steam;
+        _settings = settings;
+    }
+
+    // name = "Some Mod"; — "" inside the quotes is an escaped quote in Arma config syntax.
+    private static readonly System.Text.RegularExpressions.Regex CppName = new(
+        @"^\s*name\s*=\s*""((?:[^""]|"""")*)""\s*;",
+        System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>The mod's name from its downloaded files: <c>meta.cpp</c> (written with the Workshop title on
+    /// publish) or <c>mod.cpp</c>. Works for unlisted/private items, which Steam's public API won't describe
+    /// (seen 2026-11-30: GetPublishedFileDetails result 9 for two unlisted mods).</summary>
+    private string? NameFromDisk(ulong workshopId, IEnumerable<string> localPaths)
+    {
+        var folders = localPaths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        folders.Add(WorkshopPaths.ResolveModFolder(_settings.Settings.ModStagingDirectory, workshopId));
+        foreach (var folder in folders.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var file in new[] { "meta.cpp", "mod.cpp" })
+        {
+            try
+            {
+                var path = Path.Combine(folder, file);
+                if (!File.Exists(path)) continue;
+                var m = CppName.Match(File.ReadAllText(path));
+                var name = m.Success ? m.Groups[1].Value.Replace("\"\"", "\"").Trim() : null;
+                if (!string.IsNullOrWhiteSpace(name)) return name;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* try the next */ }
+        }
+        return null;
     }
 
     public async Task<Dictionary<ulong, string>> ResolveWorkshopNamesAsync(IEnumerable<ulong> workshopIds,
@@ -36,6 +66,20 @@ WHERE WorkshopId = @w AND Name <> '' AND Name <> 'Workshop ' || WorkshopId
 LIMIT 1;";
                 cmd.Parameters.AddWithValue("@w", (long)id);
                 if (await cmd.ExecuteScalarAsync(ct) is string known) found[id] = known;
+            }
+
+            // Downloaded files next: they also cover unlisted/private items the public API reports as not found.
+            foreach (var id in ids.Where(id => !found.ContainsKey(id)).ToList())
+            {
+                var paths = new List<string>();
+                await using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT LocalPath FROM Mods WHERE WorkshopId = @w;";
+                    cmd.Parameters.AddWithValue("@w", (long)id);
+                    await using var r = await cmd.ExecuteReaderAsync(ct);
+                    while (await r.ReadAsync(ct)) paths.Add(r.GetString(0));
+                }
+                if (NameFromDisk(id, paths) is { } local) found[id] = local;
             }
 
             foreach (var id in ids.Where(id => !found.ContainsKey(id)))

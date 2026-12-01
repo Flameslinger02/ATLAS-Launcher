@@ -48,6 +48,29 @@ public sealed class DialogService : IDialogService
             return dlg.ShowDialog() == true ? dlg.FolderName : null;
         });
 
+    private const string UseThisFolder = "Use this folder";
+
+    public Task<string?> BrowseFileOrFolderAsync(string title, string filter, string? initialDir = null)
+        => RunOnUiAsync<string?>(() =>
+        {
+            // The Windows folder picker can't show files, so use the file picker with a placeholder name: Open with
+            // no file picked returns "<current folder>\Use this folder", which maps back to the folder itself.
+            var dlg = new OpenFileDialog
+            {
+                Title = title,
+                Filter = filter,
+                FileName = UseThisFolder,
+                CheckFileExists = false,
+                ValidateNames = false,
+            };
+            if (!string.IsNullOrWhiteSpace(initialDir) && Directory.Exists(initialDir))
+                dlg.InitialDirectory = initialDir;
+            if (dlg.ShowDialog() != true) return null;
+            var picked = dlg.FileName;
+            if (File.Exists(picked) || Directory.Exists(picked)) return picked;
+            return Path.GetDirectoryName(picked);   // the placeholder (or a typed name that doesn't exist)
+        });
+
     public Task<string?> SaveFileAsync(string title, string filter, string defaultFileName = "")
         => RunOnUiAsync<string?>(() =>
         {

@@ -23,6 +23,13 @@ public partial class ModLibraryRow : ObservableObject
     }
 
     public string Name => Mod.Name;
+
+    /// <summary>Sets the mod's name (e.g. a resolved title replacing "Workshop {id}") and refreshes the grid cell.</summary>
+    public void SetName(string name)
+    {
+        Mod.Name = name;
+        OnPropertyChanged(nameof(Name));
+    }
     public ulong WorkshopId => Mod.WorkshopId;
     public string WorkshopIdText => Mod.WorkshopId == 0 ? "—" : Mod.WorkshopId.ToString();
     public bool IsLocal => Mod.IsLocal;
