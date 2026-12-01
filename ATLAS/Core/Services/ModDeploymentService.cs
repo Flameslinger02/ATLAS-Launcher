@@ -8,18 +8,25 @@ namespace Atlas.Core.Services;
 public sealed class ModDeploymentService : IModDeploymentService
 {
     private readonly ISettingsService _settings;
+    private readonly IModPresetService _presets;
 
-    public ModDeploymentService(ISettingsService settings) => _settings = settings;
+    public ModDeploymentService(ISettingsService settings, IModPresetService presets)
+    {
+        _settings = settings;
+        _presets = presets;
+    }
 
     // ------------------------------------------------------------------ deploy
 
-    public async Task DeployModsAsync(ServerProfile profile, IProgress<string> progress, CancellationToken ct)
+    public async Task<IReadOnlyList<string>> DeployModsAsync(ServerProfile profile, IProgress<string> progress,
+        CancellationToken ct)
     {
         var stagingRoot = GetStagingRoot();
         Log.Debug("Deploying mods for profile '{Profile}': staging root {StagingRoot} -> {ServerDir}.",
             profile.Name, stagingRoot, profile.ServerDirectory);
         Directory.CreateDirectory(profile.ServerDirectory);
 
+        var skipped = new List<string>();
         foreach (var mod in profile.Mods.Where(m => m.EnabledForServer))
         {
             ct.ThrowIfCancellationRequested();
@@ -29,6 +36,7 @@ public sealed class ModDeploymentService : IModDeploymentService
             {
                 progress.Report($"WARNING: source folder missing for '{mod.Name}' ({source}); skipping.");
                 Log.Warning("Deploy skipped '{Name}': source folder missing at {Source}.", mod.Name, source);
+                skipped.Add(mod.Name);
                 continue;
             }
 
@@ -69,6 +77,55 @@ public sealed class ModDeploymentService : IModDeploymentService
         }
 
         await CopyModKeysAsync(profile, progress, ct).ConfigureAwait(false);
+        return skipped;
+    }
+
+    public async Task<ModSourceCheck> CheckModSourcesAsync(ServerProfile profile, CancellationToken ct = default)
+    {
+        var stagingRoot = GetStagingRoot();
+
+        // Same mod list a launch deploys: a preset-linked profile re-resolves from the preset at launch time.
+        var mods = profile.Mods;
+        if (profile.ActiveModPresetId is int presetId)
+        {
+            try
+            {
+                var preset = await _presets.GetPresetByIdAsync(presetId).ConfigureAwait(false);
+                if (preset is not null) mods = preset.Mods;
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Mod source check: could not load preset #{Id}; using the profile's stored mods.", presetId);
+            }
+        }
+
+        var enabled = mods.Where(m => m.EnabledForServer).ToList();
+        var missing = new List<string>();
+        var serverCopyOnly = new List<string>();
+        foreach (var mod in enabled)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Directory.Exists(GetModSourceFolder(mod, stagingRoot))) continue;
+
+            var inServerDir = !string.IsNullOrWhiteSpace(profile.ServerDirectory) &&
+                              UsableFolderExists(Path.Combine(profile.ServerDirectory, mod.FolderName));
+            (inServerDir ? serverCopyOnly : missing).Add(mod.Name);
+        }
+
+        Log.Debug("Mod source check for '{Profile}': {Enabled} enabled, {Missing} missing, {ServerCopy} server-copy only (root {Root}).",
+            profile.Name, enabled.Count, missing.Count, serverCopyOnly.Count, stagingRoot);
+        return new ModSourceCheck(stagingRoot, enabled.Count, missing, serverCopyOnly);
+    }
+
+    /// <summary>True when the folder exists and, if it's a junction/symlink, its target exists too — a dangling
+    /// link left by an earlier deploy still reports as an existing directory.</summary>
+    private static bool UsableFolderExists(string path)
+    {
+        var di = new DirectoryInfo(path);
+        if (!di.Exists) return false;
+        if (!di.Attributes.HasFlag(FileAttributes.ReparsePoint)) return true;
+        try { return di.ResolveLinkTarget(returnFinalTarget: true)?.Exists ?? false; }
+        catch { return false; }
     }
 
     // ------------------------------------------------------------------ keys

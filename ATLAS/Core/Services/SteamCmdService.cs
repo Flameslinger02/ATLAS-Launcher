@@ -1,8 +1,10 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Atlas.Core.Models;
 using Serilog;
 
@@ -250,7 +252,11 @@ public sealed class SteamCmdService : ISteamCmdService
             if (line.Contains("FAILED login", StringComparison.OrdinalIgnoreCase) ||
                 line.Contains("Login Failure", StringComparison.OrdinalIgnoreCase) ||
                 line.Contains("code mismatch", StringComparison.OrdinalIgnoreCase) ||
-                line.Contains("Invalid Login", StringComparison.OrdinalIgnoreCase))
+                line.Contains("Invalid Login", StringComparison.OrdinalIgnoreCase) ||
+                // Real SteamCMD output for a wrong password (seen 2026-11-30): "ERROR (Invalid Password)".
+                // Any "ERROR (...)" line during a login run means it did not log in.
+                line.Contains("Invalid Password", StringComparison.OrdinalIgnoreCase) ||
+                line.TrimStart().StartsWith("ERROR (", StringComparison.OrdinalIgnoreCase))
                 sawFailure = true;
             progress.Report(line);
         });
@@ -498,14 +504,33 @@ public sealed class SteamCmdService : ISteamCmdService
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
 
+        // SteamCMD holds back its stdout when it is piped (seen 2026-11-30: a "password:" prompt sat unseen for
+        // minutes while SteamCMD's own logs\console_log.txt already had it). So also tail that log file: it
+        // catches the password prompt (stop instead of hanging) and ERROR lines that never reach the pipe.
+        var consoleLog = Path.Combine(psi.WorkingDirectory, "logs", "console_log.txt");
+        var consoleLogStart = TryGetLength(consoleLog);
+
+        // ERROR / ⚠ lines can now arrive from both the pipe and the log file — report each once per run.
+        var reported = new ConcurrentDictionary<string, byte>();
+        var once = new InlineProgress<string>(line =>
+        {
+            var t = line.Trim();
+            if ((t.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase) || t.StartsWith('⚠')) &&
+                !reported.TryAdd(t, 0))
+                return;
+            progress.Report(line);
+        });
+
         using var proc = new Process { StartInfo = psi };
         if (!proc.Start())
             throw new InvalidOperationException("Failed to start SteamCMD.");
 
         // Read stderr line-by-line (Guard prompts come on stdout, so line buffering is fine here).
-        var stderrTask = PumpStderrAsync(proc, progress, ct);
+        var stderrTask = PumpStderrAsync(proc, once, ct);
         // Read stdout as a raw char stream so the no-newline Guard prompt is detected.
-        var stdoutTask = PumpStdoutAsync(proc, progress, ct, steamGuardProvider);
+        var stdoutTask = PumpStdoutAsync(proc, once, ct, steamGuardProvider);
+        using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var watchTask = WatchConsoleLogAsync(proc, consoleLog, consoleLogStart, once, watchCts.Token);
 
         try
         {
@@ -520,12 +545,95 @@ public sealed class SteamCmdService : ISteamCmdService
         {
             // Always await the reader pumps before `proc` is disposed — even on cancellation — so they
             // never read from disposed stream handles (use-after-dispose race / unobserved exceptions).
-            try { await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false); }
+            watchCts.Cancel();
+            try { await Task.WhenAll(stdoutTask, stderrTask, watchTask).ConfigureAwait(false); }
             catch { /* pump exceptions are already logged; cancellation is expected on the cancel path */ }
         }
 
         // Exit code is unreliable across SteamCMD versions — callers corroborate with on-disk verification.
         Log.Information("SteamCMD exited with code {Code}.", proc.ExitCode);
+    }
+
+    private const string NotLoggedInMessage =
+        "⚠ Not logged in to Steam — use \"Log in to Steam\" first (no cached session).";
+
+    private static readonly Regex ConsoleLogTimestamp = new(@"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]\s?");
+
+    /// <summary>Tails SteamCMD's own <c>logs\console_log.txt</c> from <paramref name="offset"/> while the process
+    /// runs. Logs every line at Verbose, forwards ERROR lines, and stops SteamCMD when it sits at a bare
+    /// <c>password:</c> prompt (no cached login) — reported with <see cref="NotLoggedInMessage"/> so callers raise
+    /// their usual "log in first" flow.</summary>
+    private static async Task WatchConsoleLogAsync(Process proc, string logPath, long offset, IProgress<string> progress,
+        CancellationToken ct)
+    {
+        var pending = string.Empty;
+        var stopped = false;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(500, ct).ConfigureAwait(false);
+
+                string chunk;
+                try
+                {
+                    if (!File.Exists(logPath)) continue;
+                    await using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete);
+                    if (fs.Length < offset) offset = 0;      // truncated or rotated since the run started
+                    if (fs.Length == offset) continue;
+                    fs.Seek(offset, SeekOrigin.Begin);
+                    using var reader = new StreamReader(fs, Encoding.UTF8);
+                    chunk = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
+                    offset = fs.Position;
+                }
+                catch (IOException) { continue; }
+
+                var lines = (pending + chunk).Split('\n');
+                pending = lines[^1];                           // trailing partial line, no newline yet
+                foreach (var raw in lines[..^1])
+                {
+                    var line = ConsoleLogTimestamp.Replace(raw.TrimEnd('\r'), string.Empty);
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    if (IsFiveCharCode(line)) continue;        // never log an echoed Steam Guard code
+                    Log.Verbose("SteamCMD console_log: {Line}", line);
+                    if (line.TrimStart().StartsWith("ERROR", StringComparison.OrdinalIgnoreCase)) progress.Report(line);
+                    if (!stopped && IsBarePasswordPrompt(line)) { stopped = true; await StopAtPasswordPromptAsync(); }
+                }
+                // The prompt is written without a newline, so it can sit in the partial line indefinitely.
+                if (!stopped && IsBarePasswordPrompt(pending)) { stopped = true; await StopAtPasswordPromptAsync(); }
+            }
+        }
+        catch (OperationCanceledException) { /* run finished */ }
+        catch (Exception ex) { Log.Debug(ex, "SteamCMD console_log watcher stopped early."); }
+
+        async Task StopAtPasswordPromptAsync()
+        {
+            Log.Warning("SteamCMD is waiting for a Steam password (no cached login); stopping it.");
+            progress.Report(NotLoggedInMessage);
+            try { proc.StandardInput.Close(); } catch { /* already closed */ }
+            using var grace = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            grace.CancelAfter(TimeSpan.FromSeconds(5));
+            try { await proc.WaitForExitAsync(grace.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { /* still running — kill below */ }
+            bool exited;
+            try { exited = proc.HasExited; } catch (InvalidOperationException) { exited = true; }
+            if (!exited) TryKillTree(proc);
+        }
+
+        static bool IsBarePasswordPrompt(string s) => s.Trim().Equals("password:", StringComparison.OrdinalIgnoreCase);
+
+        static bool IsFiveCharCode(string s)
+        {
+            var t = s.Trim();
+            return t.Length == 5 && t.All(char.IsLetterOrDigit);
+        }
+    }
+
+    private static long TryGetLength(string path)
+    {
+        try { return File.Exists(path) ? new FileInfo(path).Length : 0; }
+        catch { return 0; }
     }
 
     private static async Task PumpStdoutAsync(Process proc, IProgress<string> progress, CancellationToken ct,
@@ -581,7 +689,7 @@ public sealed class SteamCmdService : ISteamCmdService
                     // stdin so SteamCMD fails immediately instead of blocking WaitForExit forever.
                     rolling.Clear();
                     line.Clear();
-                    progress.Report("⚠ Not logged in to Steam — use \"Log in to Steam\" first (no cached session).");
+                    progress.Report(NotLoggedInMessage);
                     TryCloseStdin(proc);
                 }
             }

@@ -333,6 +333,25 @@ public partial class ModsViewModel : BaseViewModel
     [RelayCommand(CanExecute = nameof(NotWorking))]
     private Task UpdateSelected() => UpdateModsAsync(Library.Where(r => r.Selected && !r.IsLocal));
 
+    [RelayCommand]
+    private void SelectAll()
+    {
+        foreach (var row in Library) row.Selected = true;
+    }
+
+    /// <summary>Ticks exactly the rows Update Selected can update (Workshop mods), unticking local ones.</summary>
+    [RelayCommand]
+    private void SelectWorkshop()
+    {
+        foreach (var row in Library) row.Selected = !row.IsLocal && row.WorkshopId > 0;
+    }
+
+    [RelayCommand]
+    private void ClearSelection()
+    {
+        foreach (var row in Library) row.Selected = false;
+    }
+
     private async Task UpdateModsAsync(IEnumerable<ModLibraryRow> rows)
     {
         var ids = rows.Where(r => r.WorkshopId > 0).Select(r => r.Mod.WorkshopId).Distinct().ToList();
@@ -439,6 +458,11 @@ public partial class ModsViewModel : BaseViewModel
         var root = WorkshopPaths.ResolveSteamCmdRoot(dir);
         if (!string.Equals(root, dir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
             progress.Report($"(Resolved to Steam root: {root})");
+
+        // SteamCMD prints nothing per Workshop item until it finishes, so report how much has arrived on disk.
+        using var pollCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // Off the UI thread: sizing a multi-GB mod folder walks thousands of files.
+        var poll = Task.Run(() => PollDownloadProgressAsync(root, ids, progress, pollCts.Token));
         try
         {
             await _steam.UpdateModsAsync(ids, root, login, progress, ct, SteamGuardAsync);
@@ -450,7 +474,69 @@ public partial class ModsViewModel : BaseViewModel
                 throw new InvalidOperationException("A Steam login is required to download mods.");
             await _steam.UpdateModsAsync(ids, root, _steam.GetSavedUsername() ?? login, progress, ct, SteamGuardAsync);
         }
+        finally
+        {
+            pollCts.Cancel();
+            await poll;
+        }
     }
+
+    /// <summary>Every 5 s, reports the data received so far for this batch, measured on disk: SteamCMD stages each
+    /// item in <c>steamapps\workshop\downloads\107410\&lt;id&gt;</c> and/or writes into <c>content\107410\&lt;id&gt;</c>.
+    /// Per item it counts the larger of the staging folder's peak size and the content folder's growth since the
+    /// start (so a finished item whose staging folder was cleaned up keeps counting, and an update counts only what
+    /// changed). Only reports when the figure changes.</summary>
+    private static async Task PollDownloadProgressAsync(string root, IReadOnlyList<ulong> ids, IProgress<string> progress,
+        CancellationToken ct)
+    {
+        var workshop = Path.Combine(root, "steamapps", "workshop");
+        string Staging(ulong id) => Path.Combine(workshop, "downloads", AppConstants.Arma3WorkshopAppId, id.ToString());
+        string Content(ulong id) => Path.Combine(workshop, "content", AppConstants.Arma3WorkshopAppId, id.ToString());
+
+        var contentStart = ids.ToDictionary(id => id, id => FolderSize(Content(id)));
+        var stagingPeak = ids.ToDictionary(id => id, _ => 0L);
+        var lastText = string.Empty;
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                long total = 0;
+                var active = 0;
+                foreach (var id in ids)
+                {
+                    var staging = FolderSize(Staging(id));
+                    if (staging > 0) active++;
+                    stagingPeak[id] = Math.Max(stagingPeak[id], staging);
+                    var growth = Math.Max(0, FolderSize(Content(id)) - contentStart[id]);
+                    total += Math.Max(stagingPeak[id], growth);
+                }
+                var text = $"  … {FormatSize(total)} received so far ({active} of {ids.Count} item(s) downloading now)";
+                if (text == lastText) continue;
+                lastText = text;
+                progress.Report(text);
+                Log.Debug("Download progress: {Bytes} bytes, {Active} active of {Count}.", total, active, ids.Count);
+            }
+        }
+        catch (OperationCanceledException) { /* download finished or cancelled */ }
+        catch (Exception ex) { Log.Debug(ex, "Download progress polling stopped."); }
+    }
+
+    private static long FolderSize(string path)
+    {
+        try
+        {
+            if (!Directory.Exists(path)) return 0;
+            return new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f =>
+            {
+                try { return f.Length; } catch { return 0L; }
+            });
+        }
+        catch { return 0; }
+    }
+
+    private static string FormatSize(long bytes) =>
+        bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):0.0} GB" : $"{bytes / (double)(1L << 20):0.0} MB";
 
     /// <summary>Pulls fresh Workshop metadata for the given items and writes it back to the registry.</summary>
     private async Task RefreshMetadataAsync(IReadOnlyCollection<ulong> workshopIds)

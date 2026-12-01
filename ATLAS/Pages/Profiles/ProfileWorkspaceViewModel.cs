@@ -35,6 +35,7 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
     private readonly IDialogService _dialogs;
     private readonly IModLibraryService _modLibrary;
     private readonly IMissionDependencyChecker _depChecker;
+    private readonly IModDeploymentService _deploy;
     private readonly IBackupService _backups;
 
     /// <summary>The working copy currently being edited (a clone of the active profile).</summary>
@@ -112,7 +113,7 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
     public ProfileWorkspaceViewModel(IProfileService profiles, IMissionService missions,
         IModPresetService presets, IConfigGeneratorService configGen, IServerProcessService process,
         IDialogService dialogs, IModLibraryService modLibrary, IMissionDependencyChecker depChecker,
-        IBackupService backups)
+        IBackupService backups, IModDeploymentService deploy)
     {
         _profiles = profiles;
         _missions = missions;
@@ -122,6 +123,7 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
         _dialogs = dialogs;
         _modLibrary = modLibrary;
         _depChecker = depChecker;
+        _deploy = deploy;
         _backups = backups;
         Title = "Profiles";
 
@@ -237,6 +239,7 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
     {
         if (Profile is null) return;
         if (IsDirty() && !await SaveInternalAsync(showInfo: false)) return;
+        if (!await ModSourceGate.ConfirmAsync(_deploy, _dialogs, Profile)) return;
         if (!await MissionDependencyGate.ConfirmAsync(_depChecker, _dialogs, Profile)) return;
         try
         {

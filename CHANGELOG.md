@@ -2,6 +2,29 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.14] — 2026-11-30
+
+### Fixed
+- **Mod downloads and updates could hang forever with no output** when there was no saved Steam login.
+  SteamCMD stopped to ask for a password, but that prompt never reached ATLAS, so the Mods page sat on
+  "Updating N mod(s)" indefinitely. ATLAS now also watches SteamCMD's own log file during every run. If it
+  stops at a password prompt, ATLAS says you're not logged in, stops SteamCMD and asks you to log in.
+- **A wrong Steam password was reported as a successful login.** SteamCMD's "Invalid Password" error wasn't
+  recognised, so ATLAS saved the login and the next download hung (see above). Any login error now fails the
+  login.
+- **The server could start without most of its mods, with no warning.** If mods weren't in the mod download
+  folder, deploy skipped them and the server launched anyway, so players saw only some of the mods. Starting
+  from the Dashboard or a profile now lists the mods that weren't found, says which folder ATLAS looked in,
+  and asks before starting. Scheduled, Discord, tray and auto-restarts can't ask, so they log an error listing
+  the missing mods.
+
+### Added
+- **Download progress on the Mods page.** SteamCMD prints nothing while a Workshop mod downloads, so ATLAS
+  now shows how much has arrived every 5 seconds (for example "12.3 GB received so far") while mods are
+  downloading or updating.
+- **Select All, Select Workshop and Clear Selection** buttons on the Mods page. Select Workshop ticks every
+  Workshop mod (the ones Update Selected can update) and unticks local ones.
+
 ## [0.4.13] — 2026-09-08
 
 ### Fixed

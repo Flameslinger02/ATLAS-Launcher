@@ -182,7 +182,16 @@ public sealed class ServerProcessService : IServerProcessService, IDisposable
             EmitLog("Wrote server.cfg, basic.cfg and beserver_x64.cfg.");
 
             var progress = new Progress<string>(EmitLog);
-            await _deploy.DeployModsAsync(p, progress, ct).ConfigureAwait(false);
+            var skipped = await _deploy.DeployModsAsync(p, progress, ct).ConfigureAwait(false);
+            if (skipped.Count > 0)
+            {
+                // Interactive launches already asked the user (ModSourceGate); unattended ones (scheduler,
+                // Discord, tray, auto-restart) can't ask, so make it impossible to miss in the log instead.
+                Log.Error("Launching '{Profile}' with {Count} server mod(s) not deployed (source folder missing): {Mods}",
+                    p.Name, skipped.Count, string.Join(", ", skipped));
+                EmitLog($"ERROR: {skipped.Count} mod(s) were not deployed because their source folder is missing. " +
+                        "Set the mod download folder on the Mods page.");
+            }
 
             // Last checkpoint before the process exists — a stop request past this point is handled by
             // StopInternalAsync killing the started process instead.

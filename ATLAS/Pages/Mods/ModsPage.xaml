@@ -65,6 +65,10 @@
                     <Button Style="{StaticResource Tool}" Content="Refresh" Command="{Binding LoadLibraryCommand}"/>
                     <Button Style="{StaticResource Tool}" Content="Check for Updates" Command="{Binding CheckForUpdatesCommand}"/>
                     <Button Style="{StaticResource Tool}" Content="Update Outdated" Command="{Binding UpdateOutdatedCommand}"/>
+                    <Button Style="{StaticResource Tool}" Content="Select All" Command="{Binding SelectAllCommand}"/>
+                    <Button Style="{StaticResource Tool}" Content="Select Workshop" Command="{Binding SelectWorkshopCommand}"
+                            ToolTip="Tick every Workshop mod and untick local ones — the mods Update Selected can update."/>
+                    <Button Style="{StaticResource Tool}" Content="Clear Selection" Command="{Binding ClearSelectionCommand}"/>
                     <Button Style="{StaticResource Tool}" Content="Update Selected" Command="{Binding UpdateSelectedCommand}"/>
                     <Button Style="{StaticResource Tool}" Content="Remove Selected" Command="{Binding RemoveSelectedCommand}"/>
                     <TextBlock Text="{Binding LibraryStatus}" VerticalAlignment="Center" Margin="8,0,0,6"

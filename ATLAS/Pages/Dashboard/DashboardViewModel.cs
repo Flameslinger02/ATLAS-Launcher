@@ -26,6 +26,7 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
     private readonly INavigationService _nav;
     private readonly IDialogService _dialogs;
     private readonly IMissionDependencyChecker _depChecker;
+    private readonly IModDeploymentService _deploy;
     private readonly ISteamQueryService _steamQuery;
     private readonly IPublicIpService _publicIp;
     private readonly ISteamMasterListService _masterList;
@@ -96,7 +97,7 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
     public DashboardViewModel(
         IServerProcessService server, IHeadlessClientService hc, IBattlEyeRconClient rcon,
         IProfileService profiles, INavigationService nav, IDialogService dialogs,
-        IMissionDependencyChecker depChecker, ISteamQueryService steamQuery,
+        IMissionDependencyChecker depChecker, IModDeploymentService deploy, ISteamQueryService steamQuery,
         IPublicIpService publicIp, ISteamMasterListService masterList)
     {
         _server = server;
@@ -106,6 +107,7 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
         _nav = nav;
         _dialogs = dialogs;
         _depChecker = depChecker;
+        _deploy = deploy;
         _steamQuery = steamQuery;
         _publicIp = publicIp;
         _masterList = masterList;
@@ -464,6 +466,7 @@ public partial class DashboardViewModel : BaseViewModel, IDisposable
     {
         var p = _profiles.ActiveProfile;
         if (p is null) { await _dialogs.ShowErrorAsync("No active profile", "Activate a profile first."); return; }
+        if (!await ModSourceGate.ConfirmAsync(_deploy, _dialogs, p)) return;
         if (!await MissionDependencyGate.ConfirmAsync(_depChecker, _dialogs, p)) return;
         try
         {
