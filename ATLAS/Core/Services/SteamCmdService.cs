@@ -253,10 +253,13 @@ public sealed class SteamCmdService : ISteamCmdService
                 line.Contains("Login Failure", StringComparison.OrdinalIgnoreCase) ||
                 line.Contains("code mismatch", StringComparison.OrdinalIgnoreCase) ||
                 line.Contains("Invalid Login", StringComparison.OrdinalIgnoreCase) ||
-                // Real SteamCMD output for a wrong password (seen 2026-11-30): "ERROR (Invalid Password)".
-                // Any "ERROR (...)" line during a login run means it did not log in.
+                // Real SteamCMD output (seen 2026-11-30): "ERROR (Invalid Password)", and for an unapproved
+                // mobile-authenticator sign-in "Timed out waiting for confirmation." then "ERROR (Timeout)".
+                // The ERROR text often lands on the SAME line as "Logging in user '…' to Steam Public...", so
+                // match it anywhere in the line. Any "ERROR (...)" during a login run means it did not log in.
                 line.Contains("Invalid Password", StringComparison.OrdinalIgnoreCase) ||
-                line.TrimStart().StartsWith("ERROR (", StringComparison.OrdinalIgnoreCase))
+                line.Contains("timed out waiting for confirmation", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("ERROR (", StringComparison.OrdinalIgnoreCase))
                 sawFailure = true;
             progress.Report(line);
         });
@@ -483,7 +486,32 @@ public sealed class SteamCmdService : ISteamCmdService
     /// trailing newline), the prompt is detected from a rolling buffer of raw stdout and the code returned
     /// by <paramref name="steamGuardProvider"/> is written to stdin.
     /// </summary>
+    /// <summary>One SteamCMD run at a time, app-wide. Two runs share one SteamCMD folder (config, login cache, logs)
+    /// and each login sends its own Steam mobile approval request — seen 2026-11-30: logins started from a fresh
+    /// Mods page (page view models are transient, so their busy flag resets) and from Settings piled up, and
+    /// approving one request didn't complete the run ATLAS was waiting on.</summary>
+    private static readonly SemaphoreSlim RunGate = new(1, 1);
+
     private async Task RunSteamCmdAsync(IReadOnlyList<string> args, IProgress<string> progress, CancellationToken ct,
+        Func<CancellationToken, Task<string?>>? steamGuardProvider)
+    {
+        if (!await RunGate.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
+        {
+            progress.Report("Another SteamCMD task is still running — waiting for it to finish…");
+            Log.Information("SteamCMD run queued behind another SteamCMD run.");
+            await RunGate.WaitAsync(ct).ConfigureAwait(false);
+        }
+        try
+        {
+            await RunSteamCmdCoreAsync(args, progress, ct, steamGuardProvider).ConfigureAwait(false);
+        }
+        finally
+        {
+            RunGate.Release();
+        }
+    }
+
+    private async Task RunSteamCmdCoreAsync(IReadOnlyList<string> args, IProgress<string> progress, CancellationToken ct,
         Func<CancellationToken, Task<string?>>? steamGuardProvider)
     {
         var exePath = await GetSteamCmdPathAsync().ConfigureAwait(false);
@@ -509,6 +537,8 @@ public sealed class SteamCmdService : ISteamCmdService
         // catches the password prompt (stop instead of hanging) and ERROR lines that never reach the pipe.
         var consoleLog = Path.Combine(psi.WorkingDirectory, "logs", "console_log.txt");
         var consoleLogStart = TryGetLength(consoleLog);
+        var connectionLog = Path.Combine(psi.WorkingDirectory, "logs", "connection_log.txt");
+        var connectionLogStart = TryGetLength(connectionLog);
 
         // ERROR / ⚠ lines can now arrive from both the pipe and the log file — report each once per run.
         var reported = new ConcurrentDictionary<string, byte>();
@@ -530,7 +560,9 @@ public sealed class SteamCmdService : ISteamCmdService
         // Read stdout as a raw char stream so the no-newline Guard prompt is detected.
         var stdoutTask = PumpStdoutAsync(proc, once, ct, steamGuardProvider);
         using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var watchTask = WatchConsoleLogAsync(proc, consoleLog, consoleLogStart, once, watchCts.Token);
+        var watchTask = Task.WhenAll(
+            WatchConsoleLogAsync(proc, consoleLog, consoleLogStart, once, watchCts.Token),
+            WatchConnectionLogAsync(connectionLog, connectionLogStart, once, watchCts.Token));
 
         try
         {
@@ -566,43 +598,26 @@ public sealed class SteamCmdService : ISteamCmdService
     private static async Task WatchConsoleLogAsync(Process proc, string logPath, long offset, IProgress<string> progress,
         CancellationToken ct)
     {
-        var pending = string.Empty;
         var stopped = false;
         try
         {
-            while (!ct.IsCancellationRequested)
-            {
-                await Task.Delay(500, ct).ConfigureAwait(false);
-
-                string chunk;
-                try
+            await TailNewLinesAsync(logPath, offset,
+                async line =>
                 {
-                    if (!File.Exists(logPath)) continue;
-                    await using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read,
-                        FileShare.ReadWrite | FileShare.Delete);
-                    if (fs.Length < offset) offset = 0;      // truncated or rotated since the run started
-                    if (fs.Length == offset) continue;
-                    fs.Seek(offset, SeekOrigin.Begin);
-                    using var reader = new StreamReader(fs, Encoding.UTF8);
-                    chunk = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
-                    offset = fs.Position;
-                }
-                catch (IOException) { continue; }
-
-                var lines = (pending + chunk).Split('\n');
-                pending = lines[^1];                           // trailing partial line, no newline yet
-                foreach (var raw in lines[..^1])
-                {
-                    var line = ConsoleLogTimestamp.Replace(raw.TrimEnd('\r'), string.Empty);
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    if (IsFiveCharCode(line)) continue;        // never log an echoed Steam Guard code
+                    if (IsFiveCharCode(line)) return;          // never log an echoed Steam Guard code
                     Log.Verbose("SteamCMD console_log: {Line}", line);
-                    if (line.TrimStart().StartsWith("ERROR", StringComparison.OrdinalIgnoreCase)) progress.Report(line);
+                    var t = line.TrimStart();
+                    if (t.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase) ||
+                        t.StartsWith("Retrying", StringComparison.OrdinalIgnoreCase))
+                        progress.Report(line);
                     if (!stopped && IsBarePasswordPrompt(line)) { stopped = true; await StopAtPasswordPromptAsync(); }
-                }
+                },
                 // The prompt is written without a newline, so it can sit in the partial line indefinitely.
-                if (!stopped && IsBarePasswordPrompt(pending)) { stopped = true; await StopAtPasswordPromptAsync(); }
-            }
+                async partial =>
+                {
+                    if (!stopped && IsBarePasswordPrompt(partial)) { stopped = true; await StopAtPasswordPromptAsync(); }
+                },
+                ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { /* run finished */ }
         catch (Exception ex) { Log.Debug(ex, "SteamCMD console_log watcher stopped early."); }
@@ -627,6 +642,93 @@ public sealed class SteamCmdService : ISteamCmdService
         {
             var t = s.Trim();
             return t.Length == 5 && t.All(char.IsLetterOrDigit);
+        }
+    }
+
+    private const string MobileApprovalMessage =
+        "⚠ Steam is waiting for you to approve this sign-in in the Steam mobile app. Approve it there, or enter " +
+        "the code from the app's Steam Guard tab if ATLAS asks for one.";
+
+    /// <summary>Tails SteamCMD's <c>logs\connection_log.txt</c>. While a Steam Mobile authenticator sign-in waits for
+    /// approval, SteamCMD logs "Waiting for confirmation" there every few seconds and nowhere else (seen
+    /// 2026-11-30) — report <see cref="MobileApprovalMessage"/> once so the user knows to act. Lines are not logged
+    /// (they carry server and LAN addresses and are very noisy).</summary>
+    private static async Task WatchConnectionLogAsync(string logPath, long offset, IProgress<string> progress,
+        CancellationToken ct)
+    {
+        var hinted = false;
+        try
+        {
+            await TailNewLinesAsync(logPath, offset,
+                line =>
+                {
+                    if (!hinted && line.Contains("Waiting for confirmation", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hinted = true;
+                        Log.Information("SteamCMD is waiting for Steam mobile app approval of this sign-in.");
+                        progress.Report(MobileApprovalMessage);
+                    }
+                    return Task.CompletedTask;
+                },
+                _ => Task.CompletedTask,
+                ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { /* run finished */ }
+        catch (Exception ex) { Log.Debug(ex, "SteamCMD connection_log watcher stopped early."); }
+    }
+
+    /// <summary>Polls a SteamCMD log file every 500 ms from <paramref name="offset"/>, calling
+    /// <paramref name="onLine"/> for each new complete line (timestamp prefix removed, blank lines skipped) and
+    /// <paramref name="onPartial"/> with the trailing line that has no newline yet. When cancelled (SteamCMD has
+    /// exited) it reads the file ONE more time and returns — SteamCMD writes its final lines (e.g.
+    /// "ERROR (Timeout)") a moment before exiting, which a plain stop-on-cancel would miss.</summary>
+    private static async Task TailNewLinesAsync(string path, long offset, Func<string, Task> onLine,
+        Func<string, Task> onPartial, CancellationToken ct)
+    {
+        var pending = string.Empty;
+        var final = false;
+        while (true)
+        {
+            try { await Task.Delay(500, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { final = true; }
+
+            var chunk = ReadNew();
+            if (chunk.Length > 0)
+            {
+                var lines = (pending + chunk).Split('\n');
+                pending = lines[^1];
+                foreach (var raw in lines[..^1]) await Emit(raw).ConfigureAwait(false);
+            }
+
+            if (final)
+            {
+                await Emit(pending).ConfigureAwait(false);   // the run is over: a trailing partial line is complete
+                return;
+            }
+            if (chunk.Length > 0) await onPartial(pending).ConfigureAwait(false);
+        }
+
+        string ReadNew()
+        {
+            try
+            {
+                if (!File.Exists(path)) return string.Empty;
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (fs.Length < offset) offset = 0;          // truncated or rotated since the run started
+                if (fs.Length == offset) return string.Empty;
+                fs.Seek(offset, SeekOrigin.Begin);
+                using var reader = new StreamReader(fs, Encoding.UTF8);
+                var text = reader.ReadToEnd();
+                offset = fs.Position;
+                return text;
+            }
+            catch (IOException) { return string.Empty; }
+        }
+
+        Task Emit(string raw)
+        {
+            var line = ConsoleLogTimestamp.Replace(raw.TrimEnd('\r'), string.Empty);
+            return string.IsNullOrWhiteSpace(line) ? Task.CompletedTask : onLine(line);
         }
     }
 

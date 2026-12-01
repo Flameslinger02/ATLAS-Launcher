@@ -2,6 +2,25 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.15] — 2026-11-30
+
+### Fixed
+- **A Steam login that timed out waiting for phone approval was reported as a success.** The next mod
+  download then asked you to log in again. SteamCMD prints its error on the same line as the login text,
+  and ATLAS only noticed errors at the start of a line. It also stopped reading SteamCMD's log the moment
+  SteamCMD exited, so the final error could be missed. Both are fixed: any login error now fails the login.
+- **Several Steam logins could run at once.** Leaving the Mods page and coming back, or logging in from
+  Settings, could start a second SteamCMD while the first was still waiting. Each one sends its own approval
+  request to your phone, so approving one might not finish the login ATLAS was waiting on. ATLAS now runs one
+  SteamCMD task at a time; a second one waits and says so.
+
+### Added
+- **A prompt to approve the sign-in on your phone.** For accounts that use the Steam Mobile authenticator,
+  ATLAS now tells you within a few seconds that Steam is waiting for approval in the mobile app. Before,
+  nothing appeared until SteamCMD had already given up.
+- The Steam Guard code box now says where to find the code (Steam mobile app → Steam Guard tab) and that
+  approving the sign-in in the app works too.
+
 ## [0.4.14] — 2026-11-30
 
 ### Fixed

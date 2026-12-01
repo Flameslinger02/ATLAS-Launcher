@@ -292,7 +292,9 @@ public partial class SettingsViewModel : BaseViewModel
             var progress = new Progress<string>(line => OnUi(() => BusyStatus = line));
             Func<CancellationToken, Task<string?>> guard = _ =>
                 _dialogs.PromptAsync("Steam Guard",
-                    "Enter the Steam Guard code (from your email or the Steam mobile app).", string.Empty);
+                    "Enter the 5-character Steam Guard code: Steam mobile app → Steam Guard tab (it changes every 30 s), " +
+                    "or the code Steam emailed you. Approving the sign-in in the app also works — then leave this empty.",
+                    string.Empty);
             // Never log the password or Steam Guard code — only that a login was attempted and its outcome.
             Log.Debug("Steam login attempt starting.");
             var ok = await _steam.LoginAsync(user.Trim(), pass, progress, ct, guard);

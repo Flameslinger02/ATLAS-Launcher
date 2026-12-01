@@ -619,7 +619,9 @@ public partial class ModsViewModel : BaseViewModel
     private async Task<string?> SteamGuardAsync(CancellationToken ct)
     {
         var code = await _dialogs.PromptAsync("Steam Guard",
-            "Enter the Steam Guard code (from your email or the Steam mobile app).", string.Empty);
+            "Enter the 5-character Steam Guard code: Steam mobile app → Steam Guard tab (it changes every 30 s), " +
+            "or the code Steam emailed you. Approving the sign-in in the app also works — then leave this empty.",
+            string.Empty);
         return string.IsNullOrWhiteSpace(code) ? null : code.Trim();
     }
 
