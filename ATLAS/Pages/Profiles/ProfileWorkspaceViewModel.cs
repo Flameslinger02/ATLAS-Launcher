@@ -160,7 +160,8 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
         foreach (var m in Profile.Mods) Mods.Add(m);
         // Manual profiles show the WHOLE mod library with per-profile activation checkboxes; a preset-managed
         // profile shows only the preset's mods (its list is driven by the preset).
-        if (Profile.ActiveModPresetId is null) _ = MergeLibraryModsAsync();
+        if (Profile.ActiveModPresetId is null) _ = MergeLibraryModsAsync();   // resolves names when done
+        else _ = ResolvePlaceholderNamesAsync();
         RefreshModSummary();
         _ = BuildPresetChoicesAsync();
 
@@ -553,7 +554,30 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
             Log.Debug("AddByWorkshop: could not parse a Workshop ID out of '{Input}'.", input);
             await _dialogs.ShowErrorAsync("Invalid input", "Could not find a Workshop ID."); return;
         }
-        AddOrActivate(new ArmaModEntry { WorkshopId = id, Name = $"Workshop {id}", FolderName = $"@{id}" });
+        var names = await _modLibrary.ResolveWorkshopNamesAsync(new[] { id });
+        var name = names.TryGetValue(id, out var title) ? title : ArmaModEntry.PlaceholderName(id);
+        AddOrActivate(new ArmaModEntry { WorkshopId = id, Name = name, FolderName = $"@{id}" });
+    }
+
+    /// <summary>Replaces "Workshop {id}" placeholder names in the grid with the mods' real titles (library first,
+    /// then the Steam Workshop). Names only: if the profile had no unsaved edits it still has none afterwards.</summary>
+    private async Task ResolvePlaceholderNamesAsync()
+    {
+        var ids = Mods.Where(m => m.HasPlaceholderName).Select(m => m.WorkshopId).Distinct().ToList();
+        if (ids.Count == 0) return;
+        var names = await _modLibrary.ResolveWorkshopNamesAsync(ids);
+        if (names.Count == 0 || Profile is null) return;
+
+        var wasClean = !IsDirty();
+        for (var i = 0; i < Mods.Count; i++)
+        {
+            var m = Mods[i];
+            if (!m.HasPlaceholderName || !names.TryGetValue(m.WorkshopId, out var title)) continue;
+            m.Name = title;
+            Mods.RemoveAt(i);      // re-insert so the grid shows the new name (ArmaModEntry isn't observable)
+            Mods.Insert(i, m);
+        }
+        if (wasClean) { SyncProfile(); _baselineJson = Serialize(Profile); }
     }
 
     [RelayCommand]
@@ -654,6 +678,7 @@ public partial class ProfileWorkspaceViewModel : BaseViewModel, INavigationGuard
         Log.Debug("MergeLibraryModsAsync: added {Added} of {Total} library mod(s) not already on the profile.",
             added, library.Count);
         RefreshModSummary();
+        await ResolvePlaceholderNamesAsync();
     }
 
     /// <summary>Stable identity for a mod: Workshop id when present, else folder name, else display name.</summary>

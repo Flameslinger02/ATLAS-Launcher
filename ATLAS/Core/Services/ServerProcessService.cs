@@ -87,7 +87,19 @@ public sealed class ServerProcessService : IServerProcessService, IDisposable
         // force-kill buttons appear dead for the whole startup window. _stopRequested is set first so a
         // process the launch already started resolves to Stopped (not Crashed → auto-restart) when killed.
         _stopRequested = true;
-        lock (_gate) _launchCts?.Cancel();
+        Process? running;
+        lock (_gate) { _launchCts?.Cancel(); running = _process; }
+
+        // Force kill acts NOW. It used to queue on _launchLock like a normal stop, so pressing it during a graceful
+        // stop (Stopping: RCON #shutdown + up to 30 s grace) or a launch waited for that to finish first.
+        if (force && running is not null)
+        {
+            EmitLog("Force-killing the server...");
+            Log.Debug("Force kill: terminating server process tree immediately.");
+            try { if (!running.HasExited) running.Kill(entireProcessTree: true); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            { /* already exited / disposed */ }
+        }
 
         await _launchLock.WaitAsync(ct).ConfigureAwait(false);
         try { await StopInternalAsync(force, ct).ConfigureAwait(false); }

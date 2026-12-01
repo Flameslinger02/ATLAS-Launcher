@@ -39,6 +39,27 @@ public partial class ModPresetsViewModel : BaseViewModel
         Mods.Clear();
         if (value is not null)
             foreach (var mod in value.Mods) Mods.Add(mod);
+        _ = ResolvePlaceholderNamesAsync(value);
+    }
+
+    /// <summary>Replaces "Workshop {id}" placeholder names with the mods' real titles (library first, then the
+    /// Steam Workshop). The titles are saved to the library, so nothing needs re-saving here.</summary>
+    private async Task ResolvePlaceholderNamesAsync(ModPreset? preset)
+    {
+        if (preset is null) return;
+        var ids = preset.Mods.Where(m => m.HasPlaceholderName).Select(m => m.WorkshopId).Distinct().ToList();
+        if (ids.Count == 0) return;
+        var names = await _library.ResolveWorkshopNamesAsync(ids);
+        foreach (var m in preset.Mods)
+            if (m.HasPlaceholderName && names.TryGetValue(m.WorkshopId, out var title)) m.Name = title;
+        if (!ReferenceEquals(SelectedPreset, preset)) return;   // the user moved on; the preset object is updated
+        for (var i = 0; i < Mods.Count; i++)
+        {
+            if (!names.ContainsKey(Mods[i].WorkshopId)) continue;
+            var m = Mods[i];
+            Mods.RemoveAt(i);      // re-insert so the grid shows the new name (ArmaModEntry isn't observable)
+            Mods.Insert(i, m);
+        }
     }
 
     [RelayCommand]
@@ -218,10 +239,11 @@ public partial class ModPresetsViewModel : BaseViewModel
         if (string.IsNullOrWhiteSpace(input)) return;
         var id = ParseWorkshopId(input);
         if (id == 0) { await _dialogs.ShowErrorAsync("Invalid input", "Could not find a Workshop ID."); return; }
+        var names = await _library.ResolveWorkshopNamesAsync(new[] { id });
         Mods.Add(new ArmaModEntry
         {
             WorkshopId = id,
-            Name = $"Workshop {id}",
+            Name = names.TryGetValue(id, out var title) ? title : ArmaModEntry.PlaceholderName(id),
             FolderName = $"@{id}",
             LoadOrder = Mods.Count,
         });

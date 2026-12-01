@@ -21,4 +21,11 @@ public interface IModLibraryService
 
     /// <summary>Removes a mod from the registry and from any profile/preset assignment that references it.</summary>
     Task DeleteModAsync(int modId);
+
+    /// <summary>
+    /// Finds the real title of Workshop mods that only have <see cref="ArmaModEntry.PlaceholderName"/>: from any
+    /// registry row that already knows it, else from the Steam Workshop. A title found online is saved to every
+    /// placeholder row for that mod. Returns the titles found (ids with no title are left out). Never throws.
+    /// </summary>
+    Task<Dictionary<ulong, string>> ResolveWorkshopNamesAsync(IEnumerable<ulong> workshopIds, CancellationToken ct = default);
 }

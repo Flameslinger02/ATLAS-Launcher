@@ -2,6 +2,7 @@ using System.Globalization;
 using Atlas.Core.Models;
 using Atlas.Data;
 using Microsoft.Data.Sqlite;
+using Serilog;
 
 namespace Atlas.Core.Services;
 
@@ -9,8 +10,56 @@ namespace Atlas.Core.Services;
 public sealed class ModLibraryService : IModLibraryService
 {
     private readonly AtlasDatabase _db;
+    private readonly ISteamCmdService _steam;
 
-    public ModLibraryService(AtlasDatabase db) => _db = db;
+    public ModLibraryService(AtlasDatabase db, ISteamCmdService steam)
+    {
+        _db = db;
+        _steam = steam;
+    }
+
+    public async Task<Dictionary<ulong, string>> ResolveWorkshopNamesAsync(IEnumerable<ulong> workshopIds,
+        CancellationToken ct = default)
+    {
+        var found = new Dictionary<ulong, string>();
+        var ids = workshopIds.Where(id => id != 0).Distinct().ToList();
+        if (ids.Count == 0) return found;
+        try
+        {
+            await using var conn = _db.CreateOpenConnection();
+            foreach (var id in ids)
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+SELECT Name FROM Mods
+WHERE WorkshopId = @w AND Name <> '' AND Name <> 'Workshop ' || WorkshopId
+LIMIT 1;";
+                cmd.Parameters.AddWithValue("@w", (long)id);
+                if (await cmd.ExecuteScalarAsync(ct) is string known) found[id] = known;
+            }
+
+            foreach (var id in ids.Where(id => !found.ContainsKey(id)))
+            {
+                var info = await _steam.GetWorkshopModInfoAsync(id, ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(info?.Title)) found[id] = info.Title;
+            }
+
+            // Save each title onto every placeholder row for that mod (the profile's copy and the library's copy
+            // are separate rows when only one of them has a local path).
+            foreach (var (id, title) in found)
+            {
+                await using var upd = conn.CreateCommand();
+                upd.CommandText = "UPDATE Mods SET Name = @n WHERE WorkshopId = @w AND Name = 'Workshop ' || WorkshopId;";
+                upd.Parameters.AddWithValue("@n", title);
+                upd.Parameters.AddWithValue("@w", (long)id);
+                await upd.ExecuteNonQueryAsync(ct);
+            }
+            Log.Debug("Resolved {Found} of {Count} Workshop mod name(s) that only had a placeholder.", found.Count, ids.Count);
+        }
+        catch (OperationCanceledException) { /* caller gave up */ }
+        catch (Exception ex) { Log.Warning(ex, "Could not resolve Workshop mod names."); }
+        return found;
+    }
 
     public async Task<List<ArmaModEntry>> GetAllModsAsync()
     {
@@ -112,7 +161,8 @@ INSERT INTO Mods (WorkshopId, Name, FolderName, IsLocal, LocalPath, Version, Ste
                   LastUpdated, LastChecked, UpdateAvailable)
 VALUES (@w, @n, @f, @il, @lp, @v, @sz, @lu, @lc, @ua)
 ON CONFLICT(WorkshopId, LocalPath) DO UPDATE SET
-    Name = excluded.Name, FolderName = excluded.FolderName, IsLocal = excluded.IsLocal,
+    Name = CASE WHEN excluded.Name = 'Workshop ' || excluded.WorkshopId THEN Mods.Name ELSE excluded.Name END,
+    FolderName = excluded.FolderName, IsLocal = excluded.IsLocal,
     Version = excluded.Version, SteamFileSize = excluded.SteamFileSize,
     LastUpdated = excluded.LastUpdated, LastChecked = excluded.LastChecked,
     UpdateAvailable = excluded.UpdateAvailable;";

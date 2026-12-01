@@ -672,29 +672,42 @@ public sealed class SteamCmdService : ISteamCmdService
             .Select(m => (m.Name, m.Path, Start: TryGetLength(m.Path)))
             .ToList();
 
-        // ERROR / ⚠ lines can now arrive from both the pipe and the log file — report each once per run.
-        var reported = new ConcurrentDictionary<string, byte>();
-        var once = new InlineProgress<string>(line =>
+        // ERROR / ⚠ / "Retrying" lines can arrive from both the pipe (source 0) and SteamCMD's log files (source 1).
+        // ERROR and ⚠ are reported once per run. "Retrying" can genuinely repeat, so it is counted per source and
+        // reported only when one source has seen it more times than the other, i.e. each real retry shows once.
+        var seen = new Dictionary<string, int[]>();
+        IProgress<string> Dedup(int source) => new InlineProgress<string>(line =>
         {
             var t = line.Trim();
-            if ((t.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase) || t.StartsWith('⚠')) &&
-                !reported.TryAdd(t, 0))
-                return;
+            var isError = t.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase) || t.StartsWith('⚠');
+            var isRetry = t.StartsWith("Retrying", StringComparison.OrdinalIgnoreCase);
+            if (isError || isRetry)
+            {
+                lock (seen)
+                {
+                    if (!seen.TryGetValue(t, out var count)) seen[t] = count = new int[2];
+                    count[source]++;
+                    var duplicate = isError ? count[0] + count[1] > 1 : count[source] <= count[1 - source];
+                    if (duplicate) return;
+                }
+            }
             progress.Report(line);
         });
+        var fromPipe = Dedup(0);
+        var once = Dedup(1);   // log-file watchers
 
         using var proc = new Process { StartInfo = psi };
         if (!proc.Start())
             throw new InvalidOperationException("Failed to start SteamCMD.");
 
         // Read stderr line-by-line (Guard prompts come on stdout, so line buffering is fine here).
-        var stderrTask = PumpStderrAsync(proc, once, ct);
+        var stderrTask = PumpStderrAsync(proc, fromPipe, ct);
         // Read stdout as a raw char stream so the no-newline Guard prompt is detected.
         // Cancelled as soon as SteamCMD exits (finally below) or the run is cancelled. It also closes an open Steam
         // Guard box: otherwise a box left open after SteamCMD exited (phone approval, timeout, Cancel) kept the
         // stdout pump, and with it the one-at-a-time RunGate, waiting until the user dismissed it.
         using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var stdoutTask = PumpStdoutAsync(proc, once, ct, steamGuardProvider, watchCts.Token);
+        var stdoutTask = PumpStdoutAsync(proc, fromPipe, ct, steamGuardProvider, watchCts.Token);
         tracker?.Attach(proc, watchCts.Token);
         var watchTask = Task.WhenAll(new[]
             {
@@ -745,7 +758,7 @@ public sealed class SteamCmdService : ISteamCmdService
                 async line =>
                 {
                     if (IsFiveCharCode(line)) return;          // never log an echoed Steam Guard code
-                    Log.Verbose("SteamCMD console_log: {Line}", line);
+                    Log.Verbose("SteamCMD console_log: {Line}", RedactSteamLine(line));
                     tracker?.OnLogLine("console_log", line);
                     // SteamCMD is shutting down: nothing more can be typed. Seen 2026-11-30: after a phone-approved
                     // login it logged "Unloading Steam API... OK" yet only exited 16 s later — most likely a code
@@ -760,7 +773,7 @@ public sealed class SteamCmdService : ISteamCmdService
                     var t = line.TrimStart();
                     if (t.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase) ||
                         t.StartsWith("Retrying", StringComparison.OrdinalIgnoreCase))
-                        progress.Report(line);
+                        progress.Report(RedactSteamLine(line));
                     if (!stopped && IsBarePasswordPrompt(line)) { stopped = true; await StopAtPasswordPromptAsync(); }
                 },
                 // The prompt is written without a newline, so it can sit in the partial line indefinitely.
@@ -838,7 +851,7 @@ public sealed class SteamCmdService : ISteamCmdService
             await TailNewLinesAsync(logPath, offset,
                 line =>
                 {
-                    Log.Debug("SteamCMD {LogName}: {Line}", name, line);
+                    Log.Debug("SteamCMD {LogName}: {Line}", name, RedactSteamLine(line));
                     tracker?.OnLogLine(name, line);
                     return Task.CompletedTask;
                 },
@@ -858,6 +871,11 @@ public sealed class SteamCmdService : ISteamCmdService
     {
         var pending = string.Empty;
         var final = false;
+        // One decoder for the whole tail, so a UTF-8 character split across two reads decodes correctly
+        // (decoding each read on its own turned "café" into "caf" + two U+FFFD).
+        var decoder = Encoding.UTF8.GetDecoder();
+        var bytes = new byte[64 * 1024];
+        var chars = new char[Encoding.UTF8.GetMaxCharCount(bytes.Length)];
         while (true)
         {
             try { await Task.Delay(500, ct).ConfigureAwait(false); }
@@ -885,13 +903,25 @@ public sealed class SteamCmdService : ISteamCmdService
             {
                 if (!File.Exists(path)) return string.Empty;
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (fs.Length < offset) offset = 0;          // truncated or rotated since the run started
+                if (fs.Length < offset)
+                {
+                    // Truncated or rotated since the run started: start over, dropping the old partial line.
+                    offset = 0;
+                    pending = string.Empty;
+                    decoder.Reset();
+                }
                 if (fs.Length == offset) return string.Empty;
+                var fromStart = offset == 0;
                 fs.Seek(offset, SeekOrigin.Begin);
-                using var reader = new StreamReader(fs, Encoding.UTF8);
-                var text = reader.ReadToEnd();
-                offset = fs.Position;
-                return text;
+                var text = new StringBuilder();
+                int n;
+                while ((n = fs.Read(bytes, 0, bytes.Length)) > 0)
+                {
+                    text.Append(chars, 0, decoder.GetChars(bytes, 0, n, chars, 0, flush: false));
+                    offset += n;
+                }
+                if (fromStart && text.Length > 0 && text[0] == '﻿') text.Remove(0, 1);   // UTF-8 BOM
+                return text.ToString();
             }
             catch (IOException) { return string.Empty; }
         }
@@ -902,6 +932,16 @@ public sealed class SteamCmdService : ISteamCmdService
             return string.IsNullOrWhiteSpace(line) ? Task.CompletedTask : onLine(line);
         }
     }
+
+    // "Two-factor code: AB12C" / "Steam Guard code:AB12C": a code echoed on the same line as its prompt.
+    private static readonly Regex EchoedGuardCode = new(@"(code:\s*)[A-Za-z0-9]{5}\b", RegexOptions.IgnoreCase);
+    // SteamID3, e.g. "[U:1:166909946]" in workshop_log: it identifies the Steam account, and users send ATLAS logs.
+    private static readonly Regex SteamId3 = new(@"\[U:\d:\d+\]");
+
+    /// <summary>Removes a Steam Guard code echoed after its prompt and the account's SteamID3 from a SteamCMD
+    /// line before it is written to the ATLAS log or forwarded as progress.</summary>
+    private static string RedactSteamLine(string line) =>
+        SteamId3.Replace(EchoedGuardCode.Replace(line, "$1[redacted]"), "[U:…]");
 
     private static long TryGetLength(string path)
     {
@@ -996,6 +1036,7 @@ public sealed class SteamCmdService : ISteamCmdService
             // 5-character alphanumeric line is the two-factor code format — never forward it to the
             // progress stream (a caller may persist progress). See the remarks on ISteamCmdService.
             if (IsLikelySteamGuardCode(text)) { progress.Report("[redacted Steam Guard code]"); return; }
+            text = RedactSteamLine(text);
             Log.Verbose("SteamCMD stdout: {Line}", text);
             progress.Report(text);
         }

@@ -2,6 +2,22 @@
 
 All notable changes to ATLAS are documented here. This project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.17] — 2026-11-30
+
+### Fixed
+- **Mods added by Workshop ID showed as "Workshop 1234567890" instead of their name** on the profile Mods tab
+  and in mod presets. ATLAS now looks up the mod's name when you add it, and fills in the names of mods
+  already added this way when a profile or preset opens (from the mod library, or from the Steam Workshop).
+  Saving a profile could also overwrite a mod's real name with "Workshop …"; that no longer happens.
+- **Force kill could take a long time.** Pressing it while the server was already stopping (or still
+  starting) waited for that to finish first. Force kill now ends the server process straight away.
+- Accented characters in SteamCMD log lines copied into the ATLAS log no longer come out garbled.
+- "Retrying..." from SteamCMD is shown once per retry instead of twice.
+
+### Changed
+- SteamCMD log lines copied into the ATLAS log no longer include your Steam account ID, and a Steam Guard code
+  echoed after its prompt is removed. ATLAS logs are safer to send for support.
+
 ## [0.4.16] — 2026-11-30
 
 ### Fixed

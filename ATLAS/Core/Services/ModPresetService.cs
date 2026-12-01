@@ -320,7 +320,8 @@ INSERT INTO Mods (WorkshopId, Name, FolderName, IsLocal, LocalPath, Version, Ste
                   LastUpdated, LastChecked, UpdateAvailable)
 VALUES (@w, @n, @f, @il, @lp, @v, @sz, @lu, @lc, @ua)
 ON CONFLICT(WorkshopId, LocalPath) DO UPDATE SET
-    Name = excluded.Name, FolderName = excluded.FolderName, IsLocal = excluded.IsLocal,
+    Name = CASE WHEN excluded.Name = 'Workshop ' || excluded.WorkshopId THEN Mods.Name ELSE excluded.Name END,
+    FolderName = excluded.FolderName, IsLocal = excluded.IsLocal,
     Version = excluded.Version, SteamFileSize = excluded.SteamFileSize,
     LastUpdated = excluded.LastUpdated, LastChecked = excluded.LastChecked,
     UpdateAvailable = excluded.UpdateAvailable;";

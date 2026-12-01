@@ -6,6 +6,13 @@ namespace Atlas.Core.Models;
 /// </summary>
 public class ArmaModEntry
 {
+    /// <summary>The name given to a mod added by Workshop ID before its real title is known.</summary>
+    public static string PlaceholderName(ulong workshopId) => $"Workshop {workshopId}";
+
+    /// <summary>True while this Workshop mod still carries <see cref="PlaceholderName"/> instead of its title.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasPlaceholderName => WorkshopId != 0 && Name == PlaceholderName(WorkshopId);
+
     // ----- From Mods table (shared metadata) -----
     public int ModId { get; set; }            // Mods.Id (FK)
     public ulong WorkshopId { get; set; }     // 0 = local mod
